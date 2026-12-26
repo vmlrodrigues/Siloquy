@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "artifacts": {
+    "parakeet-v2": {
+      "repo": "handy-computer/parakeet-tdt-0.6b-v2-gguf",
+      "revision": "58239cf6d0ecb0af921e7936c1e5e0a8dba91dbb",
+      "file": "parakeet-tdt-0.6b-v2-Q8_0.gguf",
+      "bytes": 729574912,
+      "sha256": "f0d0e99cebb6d3b83f1f7069b82b5d3c2e39a54545b0da039cb4bafd9c4e5caa",
+      "license": "CC-BY-4.0"
+    },
+    "parakeet-v3": {
+      "repo": "handy-computer/parakeet-tdt-0.6b-v3-gguf",
+      "revision": "d8d8c32cb2017c57e5307767343e97870f8a7f53",
+      "file": "parakeet-tdt-0.6b-v3-Q8_0.gguf",
+      "bytes": 739508576,
+      "sha256": "5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7",
+      "license": "CC-BY-4.0"
+    },
+    "gemma-e4b": {
+      "repo": "litert-community/gemma-4-E4B-it-litert-lm",
+      "revision": "f254b5ba6e36f7d89cc7892e268e9877bc20f0a0",
+      "file": "gemma-4-E4B-it.litertlm",
+      "bytes": 3659530240,
+      "sha256": "0b2a8980ce155fd97673d8e820b4d29d9c7d99b8fa6806f425d969b145bd52e0",
+      "license": "Apache-2.0"
+    }
+  },
+  "trialSpeech": {
+    "en-US": "parakeet-v2",
+    "pt-PT": "parakeet-v3",
+    "pt-BR": "parakeet-v3"
+  },
+  "trialWriting": "gemma-e4b"
+}
