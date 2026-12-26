@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Siloquy</title>
+  <defs>
+    <path id="tile" d="M356 100H668C757 100 793 106 827 125Q874 150 899 197C918 231 924 267 924 356V668C924 757 918 793 899 827Q874 874 827 899C793 918 757 924 668 924H356C267 924 231 918 197 899Q150 874 125 827C106 793 100 757 100 668V356C100 267 106 231 125 197Q150 150 197 125C231 106 267 100 356 100Z"/>
+    <linearGradient id="paper" x1="0.35" y1="0" x2="0.62" y2="1">
+      <stop stop-color="#393631"/>
+      <stop offset=".52" stop-color="#211f1c"/>
+      <stop offset="1" stop-color="#131210"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#ffffff" stop-opacity=".27"/>
+      <stop offset=".32" stop-color="#faf4e9" stop-opacity=".08"/>
+      <stop offset="1" stop-opacity=".62"/>
+    </linearGradient>
+    <linearGradient id="ember" x1=".25" y1="0" x2=".55" y2="1">
+      <stop stop-color="#ff9263"/>
+      <stop offset=".46" stop-color="#ff7448"/>
+      <stop offset="1" stop-color="#ef4a1d"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="180%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="39"/>
+    </filter>
+    <!-- SetupWordmark at 20x. The round ends add a total of 70 to each height. -->
+    <path id="wave" transform="rotate(12 512 512)" fill="none" stroke-linecap="round"
+          stroke-width="70" d="M272 447v130M392 347v330M512 277v470M632 387v250M752 467v90"/>
+  </defs>
+  <use xlink:href="#tile" y="16" fill="#100a06" opacity=".28" filter="url(#shadow)"/>
+  <use xlink:href="#tile" fill="url(#paper)" stroke="#151310" stroke-width="3"/>
+  <use xlink:href="#tile" transform="translate(3.072 3.072) scale(.994)" fill="none" stroke="url(#rim)" stroke-width="5"/>
+  <g filter="url(#glow)" opacity=".22">
+    <use xlink:href="#wave" stroke="#ff4e1d"/>
+  </g>
+  <g filter="url(#shadow)" opacity=".7">
+    <use xlink:href="#wave" y="17" stroke="#110a04"/>
+  </g>
+  <use xlink:href="#wave" y="6" stroke="#ab3815"/>
+  <use xlink:href="#wave" y="-3" stroke="#ffbc95"/>
+  <use xlink:href="#wave" stroke="url(#ember)"/>
+</svg>
