@@ -62,29 +62,99 @@ whisper.cpp is expected at `~/Code/opensource/whisper.cpp`. If the XCFramework i
 ### Local development build
 
 ```bash
-make local   # → ~/Downloads/Siloquy.app
+make local   # Builds .dist/Siloquy Dev.app
+make run     # Opens the signed Dev app
 ```
 
-Builds with ad-hoc signing then re-signs with your Apple Development certificate. macOS preserves Accessibility, Microphone, and Input Monitoring permissions across rebuilds because the code identity stays stable.
+The Dev build uses an Apple Development signature and a separate bundle identifier, settings and history. Tap **Right Option** to start and stop, or hold it to talk. **Left Option** switches between Original and your current writing tool during a recording. Press Escape twice to cancel. Customise shortcuts in **Settings → Keyboard shortcuts**.
+
+First launch walks through **Welcome → Permissions → Language → Try it**. Use **Settings → Permissions → Set up dictation** to run the guide again. The test recording uses the Mac’s default microphone and stays out of History. Normal dictation uses your saved microphone preference. The private beta defaults to **Right Command** for dictation and **either Option key** to switch output. Custom bindings take priority.
+
+Fresh installs use the Notch recorder, hide the Dock icon when the window closes and leave extra text formatting off. Replaying setup and upgrading preserve your preferences.
+
+Choosing **Finish later** leaves file transcription available. When the microphone or speech model still needs setup, choose **Continue setup** on Home. To dictate without granting control of other apps, choose **Continue with manual copy**, start and stop dictation from the menu bar, then choose **Copy**.
+
+Allow the microphone first. On macOS 27.3 and later, choose **Review the steps…** under **Automatic paste** to preview the macOS prompts. Press Return to open System Settings or Escape to go back. The guide closes when Settings opens. Once Siloquy detects the new permission, setup continues to Language. If access is still pending, **Check again** stays the default. Choose **Continue setup while checking** to wait for a grant while choosing a language, or **Continue with manual copy** to skip automatic paste. You can revisit the guide in **Settings → Permissions**.
+
+On earlier versions, choose **Open System Settings** next to the keyboard icon. The pane under **System Settings → Privacy & Security** depends on the running Mac.
+
+| macOS | Pane | How to add Siloquy Dev |
+| --- | --- | --- |
+| Through 26 | Accessibility | Drag the app from the guide or use **+**, then turn it on. |
+| 27.0 through 27.2.x | Device Control and Data Access | Drag the app from the guide or use **+**, then turn it on. |
+| 27.3 and later | System & App Protection Override | Click **+** and select **Siloquy Dev** under **Recently Requested**. If it’s missing, use **Choose App…**. |
+
+**Copy path** places the location of the running app on your clipboard. In the file picker, press **⇧⌘G**, paste and press Return. The floating guide steps aside when you interact with Settings. Use **Reopen Settings with guide** to bring it back. The instructions stay available in Siloquy.
+
+On 27.3, click **Override System Protections** (also called **Bypass System Protections**) for shortcuts and automatic paste across apps. Siloquy leaves those features off with **Choose Apps**. The override gives an app [broad control over your Mac](https://support.apple.com/en-us/149699). Siloquy listens for shortcuts and sends ⌘V to paste. Manual copy works without the override. Existing permissions normally [carry over on upgrade](https://developer.apple.com/news/?id=oqng0zjk).
+
+On 27.3, **Settings → Permissions → Shortcut and paste diagnostics** in Dev shows the app control check, permission to post keystrokes, and whether the global listener is active. Check dictation in a blank document outside Siloquy. The **Try it** step handles its own keys locally.
+
+Wait for Gemma in **Try it** to compare **Original** and **Refined**, or select **Start using Siloquy** to let the download continue in the background. After setup, tap and release the recording shortcut, then press **⌘1** to refine just that dictation. With multiple languages, check **Settings → Keyboard shortcuts → More shortcuts** for the translation keys. See the [shortcut guide](docs/guide.html#shortcuts) for examples. Spoken trigger words no longer change the output.
 
 ### Distribution build
 
+All disk images use the same Paper Wave artwork and Finder layout. Packaging
+requires `uv` and an existing Python 3.11 or newer. `make check-dmg` prepares
+the locked dependencies in `.build/dmg-cache`. Run `make test-dmg` to check
+the packaging rules.
+
+For an already signed distribution app, choose the appropriate command below.
+
 ```bash
-make release VERSION=1.0.0
+make package-dmg APP="/path/to/Siloquy.app"  # Local preview in .dist/Previews
+make beta-dmg APP="/path/to/Siloquy.app"     # Developer ID signed beta DMG in .dist
 ```
 
-Builds with the Developer ID Application certificate, packages as a DMG, submits to Apple for notarisation, staples the ticket, and creates a GitHub Release with the DMG attached.
+For a private beta, run these commands in the prepared beta source snapshot
+with a beta build number such as `0.19.0b1` in `VERSION`. Use a fresh staging
+directory for each build.
 
-Requires one-time setup before first use:
-- A **Developer ID Application** certificate installed in your keychain
-- An **App Store Connect API key** (`.p8`) referenced from `.env` (`NOTARY_KEY` / `NOTARY_KEY_ID` / `NOTARY_ISSUER` — see `.env.example`)
-- `create-dmg` installed (`brew install create-dmg`)
+```bash
+make beta-app BETA_WORK="$PWD/.build/beta-1"
+make beta-dmg APP="$PWD/.build/beta-1/Siloquy.app"
+```
 
-See `holding/DISTRIBUTION_SETUP.md` for step-by-step instructions.
+The beta uses Release signing with the waveform icon. Packaging checks the
+signed app against the full set of waveform sizes. A marketing version of
+`0.19.0` and a build number of `0.19.0b1` produce
+`Siloquy-0.19.0-Beta-1.dmg`. Neither command submits
+the image to Apple for notarisation or publishes it. Use `DMG_DIR` to choose
+a different output folder. Existing images are preserved.
+
+Production and beta builds share the redesigned workspace, History fields
+and waveform icon. The signed installer checks the effective build flags,
+the full-resolution artwork, and the version for the selected channel.
+
+```bash
+make dmg                     # Build and notarise Siloquy.dmg using VERSION
+make release                 # Alias for dmg. Stops after local verification
+```
+
+Both targets use a **Developer ID Application** certificate from the keychain
+and an **App Store Connect API key** (`.p8`) referenced from `.env`
+(`NOTARY_KEY`, `NOTARY_KEY_ID` and `NOTARY_ISSUER`). They check Gatekeeper
+on both the DMG and the mounted app.
+
+### Publishing a reviewed build
+
+Prepare the public guide, version and changelog before building from a clean
+`main` checkout. Review the resulting DMG. After explicit approval to push
+and publish, run `make publish CONFIRM_VERSION=x.y.z` with the reviewed version.
+The command verifies the original commit and DMG checksum, updates the
+Sparkle feed, pushes the release commit and tag, creates the GitHub release
+with `gh`, and deploys the website. It reuses the verified image.
 
 ### Docs deployment
 
-The `docs/` directory is a self-contained static site. `make release` deploys it automatically via WebDAV at the end of the release process. To deploy manually: `make deploy-docs`. Credentials are read from a `.env` file at the repo root — copy `.env.example` to get started.
+Open `docs/index.html` directly for a local preview. The site works offline.
+Include `docs/` in source snapshots for private builds. Xcode copies the
+homepage, guide, stylesheet, script and icon into the app so Dev and beta
+testers can read the matching guide before it goes live.
+
+`make publish` deploys the site via WebDAV at the end of the release process.
+Use `make deploy-docs` for an independent website deployment. Credentials are
+read from a `.env` file at the repo root. Copy `.env.example` to get started.
 
 ## Requirements
 

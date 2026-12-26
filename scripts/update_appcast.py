@@ -3,7 +3,7 @@
 
 Usage: update_appcast.py VERSION ED_SIGNATURE LENGTH
 
-Called automatically by `make release`. Release notes are embedded *inline* as
+Called automatically by `make publish`. Release notes are embedded *inline* as
 HTML, rendered from the matching `### <version>` section of CHANGES.md, so
 Sparkle's updater shows clean formatted notes — NOT a rendered GitHub web page
 (which is what a `sparkle:releaseNotesLink` to a GitHub URL produces).

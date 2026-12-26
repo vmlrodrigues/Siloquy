@@ -18,15 +18,34 @@ RELEASE_PROFILE_UUID     := 2300f085-37f9-4fad-bcb9-977048445ad2
 RELEASE_DERIVED_DATA     := $(CURDIR)/.release-build
 RELEASE_STAGING          := $(CURDIR)/.release-staging
 DMG_NAME                 := Siloquy.dmg
+PACKAGE_DMG              := uv run --no-python-downloads --no-config --cache-dir .build/dmg-cache --locked --script scripts/dmg/package.py
 SPARKLE_SIGN_UPDATE      := $(RELEASE_DERIVED_DATA)/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update
 
-.PHONY: all clean whisper setup build local check healthcheck help dev run reset-onboarding reset-dev release deploy-docs
+.PHONY: all clean whisper setup build local check healthcheck help dev run test-dev test-dev-optimized reset-onboarding reset-dev release deploy-docs
+.PHONY: check-dmg test-dmg package-dmg beta-app beta-dmg dmg publish
 
 # Default target
 all: check build
 
 # Development workflow
-dev: build run
+dev: local
+	@$(MAKE) run
+
+# Both test hosts retain Dev's identity, data paths and headless entry point.
+# Release optimization here never invokes the signing or publishing targets.
+test-dev: TEST_CONFIGURATION := Debug
+test-dev-optimized: TEST_CONFIGURATION := Release
+# The ad-hoc XCTest host must load the same local frameworks as Debug.
+# This override only applies to this test command.
+test-dev test-dev-optimized: check setup
+	GIT_LFS_SKIP_SMUDGE=1 xcodebuild -project Siloquy.xcodeproj -scheme Siloquy \
+		-configuration $(TEST_CONFIGURATION) -derivedDataPath "$(LOCAL_DERIVED_DATA)" \
+		-xcconfig LocalBuild.xcconfig CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO \
+		CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM="" ENABLE_TESTABILITY=YES ENABLE_HARDENED_RUNTIME=NO \
+		CODE_SIGN_ENTITLEMENTS="$(CURDIR)/Siloquy/Siloquy.local.entitlements" \
+		MARKETING_VERSION="$(VERSION)-dev" -only-testing:VoiceInkTests test
+	@/System/Library/Frameworks/CoreServices.framework/Versions/Current/Frameworks/LaunchServices.framework/Versions/Current/Support/lsregister \
+		-u "$(LOCAL_DERIVED_DATA)/Build/Products/$(TEST_CONFIGURATION)/Siloquy.app" >/dev/null 2>&1 || true
 
 # Prerequisites
 check:
@@ -66,7 +85,7 @@ local: check setup
 	@osascript -e 'if application id "com.victorrodrigues.siloquy.dev" is running then tell application id "com.victorrodrigues.siloquy.dev" to quit' 2>/dev/null || true
 	@sleep 0.5
 	@echo "Building Siloquy..."
-	@rm -rf "$(LOCAL_DERIVED_DATA)"
+	@if [ "$(INCREMENTAL)" != "1" ]; then rm -rf "$(LOCAL_DERIVED_DATA)"; fi
 	GIT_LFS_SKIP_SMUDGE=1 xcodebuild -project Siloquy.xcodeproj -scheme Siloquy -configuration Debug \
 		-derivedDataPath "$(LOCAL_DERIVED_DATA)" \
 		-xcconfig LocalBuild.xcconfig \
@@ -77,12 +96,13 @@ local: check setup
 		CODE_SIGN_ENTITLEMENTS="$(CURDIR)/Siloquy/Siloquy.local.entitlements" \
 		MARKETING_VERSION="$(VERSION)-dev" \
 		build
-	@APP_PATH="$(LOCAL_DERIVED_DATA)/Build/Products/Debug/Siloquy.app" && \
+	@set -e; APP_PATH="$(LOCAL_DERIVED_DATA)/Build/Products/Debug/Siloquy.app"; \
 	if [ -d "$$APP_PATH" ]; then \
 		mkdir -p "$(LOCAL_DIST)"; \
 		echo "Copying to .dist/Siloquy Dev.app..."; \
 		rm -rf "$(LOCAL_DIST)/Siloquy.app" "$(LOCAL_APP)"; \
 		ditto "$$APP_PATH" "$(LOCAL_APP)"; \
+		/bin/sh scripts/package-dev-icon.sh "$(LOCAL_APP)/Contents/Resources"; \
 		xattr -cr "$(LOCAL_APP)"; \
 		echo "Patching CFBundleName to 'Siloquy Dev'..."; \
 		/usr/libexec/PlistBuddy -c "Set :CFBundleName 'Siloquy Dev'" \
@@ -124,34 +144,47 @@ reset-onboarding:
 	@osascript -e 'if application id "com.victorrodrigues.siloquy.dev" is running then tell application id "com.victorrodrigues.siloquy.dev" to quit' 2>/dev/null || true
 	@pkill -f "Siloquy Dev.app/Contents/MacOS/Siloquy" 2>/dev/null || true
 	@n=0; while pgrep -f "Siloquy Dev.app/Contents/MacOS/Siloquy" >/dev/null 2>&1 && [ $$n -lt 25 ]; do sleep 0.2; n=$$((n+1)); done
+	@defaults delete com.victorrodrigues.siloquy.dev setupStep 2>/dev/null || true
+	@defaults delete com.victorrodrigues.siloquy.dev setup.deferred 2>/dev/null || true
+	@defaults delete com.victorrodrigues.siloquy.dev devSetupComplete 2>/dev/null || true
 	@defaults delete com.victorrodrigues.siloquy.dev hasCompletedOnboarding 2>/dev/null || true
 	@defaults delete com.victorrodrigues.siloquy.dev onboardingStarted 2>/dev/null || true
 	@defaults delete com.victorrodrigues.siloquy.dev onboardingPermissionIndex 2>/dev/null || true
 	@echo "Onboarding reset. Run 'make run' to relaunch into the onboarding flow."
 
-# Full from-scratch reset of the DEV build: onboarding flags, the dev app's macOS
-# permission grants (Accessibility, Microphone, Screen Recording, Input Monitoring),
-# AND the downloaded models (Parakeet + Gemma 4 E2B) so both onboarding download steps
-# actually run. The next launch replays onboarding from scratch. Release app untouched.
-# NOTE: model files live in shared paths, so this also forces a re-download for release.
+# Model downloads are shared with production. A Dev reset must leave them alone.
 reset-dev: reset-onboarding
 	@echo "Resetting the dev build's macOS permissions..."
 	@tccutil reset All com.victorrodrigues.siloquy.dev >/dev/null 2>&1 || true
-	@echo "Deleting onboarding models (Parakeet + Gemma 4 E2B) so the downloads re-run..."
-	@rm -rf "$$HOME/Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v2"
-	@rm -f "$$HOME/Library/Application Support/Siloquy/Models/gemma4-e2b-it.litertlm" "$$HOME/Library/Application Support/Siloquy/Models/"gemma4-e2b-it.litertlm_*.bin "$$HOME/Library/Application Support/Siloquy/Models/gemma3-1b-it-int4-qat.litertlm" 2>/dev/null || true
-	@echo "Done. Run 'make run' for a from-scratch onboarding (models re-download, ~2.9 GB)."
+	@echo "Done. Run 'make run' to replay setup. Shared models are unchanged."
 
-# Distribution build — sign with Developer ID, package DMG, notarise, publish GitHub Release.
-# Usage: make release VERSION=1.2.3
-# Build a signed, notarised, stapled DMG — and stop there.
-# Everything `release` does to produce the artifact, with nothing that
-# publishes it: no appcast, no commit, no tag, no push, no GitHub release.
-# Use it to install a build by hand before deciding to ship it.
-dmg: check setup
+# All channels use the Paper Wave layout. Private builds supply a signed app
+# from their own source snapshot. These targets never submit or publish it.
+check-dmg:
+	@command -v uv >/dev/null || { echo "DMG packaging needs uv and Python 3.11+ (see README.md)"; exit 1; }
+	@$(PACKAGE_DMG) --help >/dev/null
+
+test-dmg: check-dmg
+	@CLANG_MODULE_CACHE_PATH="$(CURDIR)/.build/dmg-modules" python3 -B -m unittest discover -s scripts/dmg
+
+package-dmg: DMG_DIR = $(LOCAL_DIST)/Previews
+package-dmg: check-dmg
+	$(PACKAGE_DMG) "$(APP)" --directory "$(DMG_DIR)"
+
+BETA_WORK ?= $(CURDIR)/.build/beta-$(VERSION)
+beta-app:
+	bash scripts/dmg/build-beta.sh "$(BETA_WORK)" "$(RELEASE_SIGN_IDENTITY)"
+
+beta-dmg: DMG_DIR = $(LOCAL_DIST)
+beta-dmg: check-dmg
+	$(PACKAGE_DMG) "$(APP)" --directory "$(DMG_DIR)" --sign-beta "$(RELEASE_SIGN_IDENTITY)"
+
+# Both names stop at a local, verified installer. Only publish a reviewed image.
+release: dmg
+	@echo "make release stops here. Publication is a separate, explicitly approved step."
+
+dmg: check setup check-dmg
 	@[ -n "$(VERSION)" ] || { echo "Error: VERSION not set. Edit the VERSION file or pass VERSION=x.y.z"; exit 1; }
-	@command -v create-dmg >/dev/null 2>&1 || { echo "create-dmg not found — run: brew install create-dmg"; exit 1; }
-	@command -v gh >/dev/null 2>&1 || { echo "gh not found — run: brew install gh"; exit 1; }
 	@security find-identity -v -p codesigning | grep -q "$(RELEASE_SIGN_IDENTITY)" || \
 		{ echo "Error: Developer ID Application certificate not found in keychain."; \
 		  echo "Expected: \"$(RELEASE_SIGN_IDENTITY)\""; exit 1; }
@@ -171,6 +204,10 @@ dmg: check setup
 	@rm -rf "$(RELEASE_DERIVED_DATA)" "$(RELEASE_STAGING)"
 	@rm -f "$(DMG_NAME)"
 	@mkdir -p "$(RELEASE_STAGING)"
+	@set -e; if git rev-parse --verify HEAD >/dev/null 2>&1; then \
+		status=$$(git status --porcelain); \
+		if [ -z "$$status" ]; then git rev-parse HEAD > "$(RELEASE_STAGING)/source"; fi; \
+	fi
 
 	@echo "→ Building (Release · Developer ID · Hardened Runtime)..."
 	GIT_LFS_SKIP_SMUDGE=1 xcodebuild \
@@ -184,6 +221,7 @@ dmg: check setup
 		DEVELOPMENT_TEAM="$(RELEASE_TEAM)" \
 		CODE_SIGN_ENTITLEMENTS="$(CURDIR)/Siloquy/Siloquy.entitlements" \
 		ENABLE_HARDENED_RUNTIME=YES \
+		REGISTER_APP_WITH_LAUNCH_SERVICES=NO \
 		OTHER_CODE_SIGN_FLAGS="--timestamp" \
 		ARCHS=arm64 \
 		VALID_ARCHS=arm64 \
@@ -196,6 +234,7 @@ dmg: check setup
 	[ -d "$$APP_PATH" ] || { echo "Error: build succeeded but Siloquy.app not found at $$APP_PATH"; exit 1; } && \
 	echo "→ Copying app to staging..." && \
 	ditto "$$APP_PATH" "$(RELEASE_STAGING)/Siloquy.app"
+	@/bin/sh scripts/package-dev-icon.sh "$(RELEASE_STAGING)/Siloquy.app/Contents/Resources"
 
 	@echo "→ Re-signing Sparkle with Developer ID (inside-out)..."
 	@APP="$(RELEASE_STAGING)/Siloquy.app" && \
@@ -215,17 +254,9 @@ dmg: check setup
 		--entitlements "$(CURDIR)/Siloquy/Siloquy.entitlements" \
 		"$$APP"
 
-	@echo "→ Creating DMG..."
-	create-dmg \
-		--volname "Siloquy $(VERSION)" \
-		--window-pos 200 120 \
-		--window-size 540 380 \
-		--icon-size 128 \
-		--icon "Siloquy.app" 170 185 \
-		--hide-extension "Siloquy.app" \
-		--app-drop-link 370 185 \
-		"$(DMG_NAME)" \
-		"$(RELEASE_STAGING)/"
+	@echo "→ Creating Paper Wave DMG..."
+	$(PACKAGE_DMG) "$(RELEASE_STAGING)/Siloquy.app" --release-version "$(VERSION)" --output "$(DMG_NAME)"
+	codesign --sign "$(RELEASE_SIGN_IDENTITY)" --timestamp --identifier com.victorrodrigues.siloquy.installer "$(DMG_NAME)"
 
 	@echo "→ Submitting DMG for notarisation (this takes a few minutes)..."
 	@set -a; . "$(CURDIR)/.env"; set +a; \
@@ -239,35 +270,39 @@ dmg: check setup
 	xcrun stapler staple "$(DMG_NAME)"
 
 	@echo "→ Verifying with Gatekeeper..."
-	@xcrun stapler validate "$(DMG_NAME)" && echo "  Stapler: OK"
-	@spctl --assess --type open --context context:primary-signature \
-		--ignore-cache "$(RELEASE_STAGING)/Siloquy.app" && \
-		echo "  Gatekeeper: OK" || echo "  Warning: Gatekeeper check failed — check entitlements"
+	@bash scripts/dmg/verify-dmg.sh "$(DMG_NAME)" "$(VERSION)"
+	@shasum -a 256 "$(DMG_NAME)" > "$(RELEASE_STAGING)/SHA256SUMS"
+	@echo "$(VERSION)" > "$(RELEASE_STAGING)/version"
 	@echo ""
 	@echo "  DMG ready: $(DMG_NAME)"
 	@echo "  Nothing published — no tag, no push, no GitHub release."
 	@echo ""
 
-release: dmg
+# No dependency on dmg. Publish exactly the image reviewed after the build.
+publish:
+	@[ "$(origin CONFIRM_VERSION)" = "command line" ] && [ -n "$(VERSION)" ] && [ "$(CONFIRM_VERSION)" = "$(VERSION)" ] || \
+		{ echo "Explicit approval required. After review use make publish CONFIRM_VERSION=$(VERSION)"; exit 1; }
+	@bash scripts/dmg/check-publication.sh "$(RELEASE_STAGING)" "$(VERSION)" "$(DMG_NAME)"
+	@command -v gh >/dev/null 2>&1 || { echo "Publishing requires the GitHub CLI."; exit 1; }
 	@echo "→ Signing DMG and updating appcast..."
-	@SIG_LINE=$$("$(SPARKLE_SIGN_UPDATE)" "$(DMG_NAME)" 2>&1) && \
+	@SIG_LINE=$$("$(SPARKLE_SIGN_UPDATE)" "$(DMG_NAME)") && \
 	SIG=$$(echo "$$SIG_LINE" | awk -F'"' '{print $$2}') && \
 	LEN=$$(echo "$$SIG_LINE" | awk -F'"' '{print $$4}') && \
+	test -n "$$SIG" && test "$$LEN" -eq "$$(stat -f %z "$(DMG_NAME)")" && \
 	python3 scripts/update_appcast.py "$(VERSION)" "$$SIG" "$$LEN"
 	@git add appcast.xml
 	@git commit -m "chore: Update appcast for v$(VERSION)"
 
 	@echo "→ Tagging v$(VERSION) and pushing..."
 	git tag "v$(VERSION)"
-	git push origin main "v$(VERSION)"
+	git push --atomic origin HEAD:refs/heads/main "refs/tags/v$(VERSION)"
 
 	@echo "→ Creating GitHub release v$(VERSION)..."
-	@awk -v ver="$(VERSION)" 'index($$0, "### " ver) == 1 {f=1; next} f && (/^### [0-9]/ || /^---/) {exit} f {print}' CHANGES.md > /tmp/siloquy-release-notes.md
+	@awk -v ver="$(VERSION)" '$$1 == "###" && $$2 == ver {f=1; next} f && (/^### [0-9]/ || /^---/) {exit} f {print}' CHANGES.md > "$(RELEASE_STAGING)/notes.md"
 	gh release create "v$(VERSION)" \
 		--title "Siloquy v$(VERSION)" \
-		--notes-file /tmp/siloquy-release-notes.md \
+		--notes-file "$(RELEASE_STAGING)/notes.md" \
 		"$(DMG_NAME)"
-	@rm -f /tmp/siloquy-release-notes.md
 
 	@echo "→ Cleaning temporary build directories..."
 	@rm -rf "$(RELEASE_DERIVED_DATA)" "$(RELEASE_STAGING)"
@@ -305,13 +340,19 @@ help:
 	@echo "  setup              Copy whisper XCFramework to Siloquy project"
 	@echo "  build              Build the Siloquy Xcode project (Debug, unsigned)"
 	@echo "  local              Build for local use, re-sign with Apple Development cert"
+	@echo "  test-dmg           Check the Paper Wave packaging rules without mounting a disk"
+	@echo "  package-dmg        Preview a signed app in a local Paper Wave DMG (APP=/path/to/Siloquy.app)"
+	@echo "  beta-dmg           Package a signed beta and sign its DMG (APP=/path/to/Siloquy.app)"
 	@echo "  dmg                Build, sign, and notarise a DMG — publishes nothing"
-	@echo "  release            Build, sign, notarise, and publish a GitHub release"
-	@echo "                     Usage: make release VERSION=x.y.z"
+	@echo "  release            Alias for dmg. Stops after verifying the local installer"
+	@echo "  publish            Publish the approved DMG, appcast, GitHub release and website"
+	@echo "                     After explicit approval use make publish CONFIRM_VERSION=x.y.z"
 	@echo "  run                Launch the built Siloquy app"
 	@echo "  reset-onboarding   Reset the dev build's onboarding flow (re-show it)"
-	@echo "  reset-dev          Full fresh-install reset (onboarding + permissions + models)"
+	@echo "  reset-dev          Reset Dev onboarding and permissions, keeping shared models"
 	@echo "  dev                Build and run the app (for development)"
+	@echo "  test-dev           Run headless tests in Dev"
+	@echo "  test-dev-optimized Run the same Dev tests with release optimizations"
 	@echo "  all                Run full build process (default)"
 	@echo "  deploy-docs        Upload docs/ to the configured WebDAV server"
 	@echo "  clean              Remove build artifacts"
