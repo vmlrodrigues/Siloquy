@@ -77,6 +77,9 @@ class Recorder: NSObject, ObservableObject {
                 }
             }
 
+            #if SILOQUY_REDESIGN
+            guard self.recorder === recorder else { return }
+            #endif
             // Notify user about the switch
             if let deviceName = deviceManager.availableDevices.first(where: { $0.id == newDeviceID })?.name {
                 await MainActor.run {
@@ -91,8 +94,13 @@ class Recorder: NSObject, ObservableObject {
         } catch {
             logger.error("❌ Failed to switch device: \(error.localizedDescription, privacy: .public)")
 
+            #if SILOQUY_REDESIGN
+            guard self.recorder === recorder else { return }
+            NotificationCenter.default.post(name: .recordingInputLost, object: nil)
+            #else
             // If switch fails, stop recording and notify user
             await handleRecordingError(error)
+            #endif
         }
     }
 
@@ -142,13 +150,23 @@ class Recorder: NSObject, ObservableObject {
             }
             logger.notice("startRecording: CoreAudioRecorder started successfully")
 
+            #if SILOQUY_REDESIGN
+            // The user can release a hold while the hardware queue is busy.
+            guard recorder === coreAudioRecorder else { return }
+            #endif
             startAudioMeterTimer()
             Task { [weak self] in
                 guard let self else { return }
+                #if SILOQUY_REDESIGN
+                guard self.recorder === coreAudioRecorder else { return }
+                #endif
                 await self.playbackController.pauseMedia()
             }
         } catch {
             logger.error("Failed to start recording: \(error.localizedDescription, privacy: .public)")
+            #if SILOQUY_REDESIGN
+            guard recorder === coreAudioRecorder else { return }
+            #endif
             await stopRecording()
             throw RecorderError.couldNotStartRecording
         }

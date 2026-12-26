@@ -1,5 +1,7 @@
 import Foundation
 import SwiftUI
+import Combine
+import CryptoKit
 import LiteRTLM
 import os
 
@@ -13,11 +15,12 @@ struct LocalModel: Identifiable {
     let filename: String        // stored filename on disk
     let downloadURL: URL
     let fileSizeBytes: Int64
+    let downloadSHA256: String?
     /// Appended verbatim to every user message (e.g. " /no_think" for Qwen3).
     let messageSuffix: String?
 
     init(id: String, displayName: String, detail: String, blurb: String = "", filename: String,
-         downloadURL: URL, fileSizeBytes: Int64, messageSuffix: String? = nil) {
+         downloadURL: URL, fileSizeBytes: Int64, downloadSHA256: String? = nil, messageSuffix: String? = nil) {
         self.id = id
         self.displayName = displayName
         self.detail = detail
@@ -25,6 +28,7 @@ struct LocalModel: Identifiable {
         self.filename = filename
         self.downloadURL = downloadURL
         self.fileSizeBytes = fileSizeBytes
+        self.downloadSHA256 = downloadSHA256
         self.messageSuffix = messageSuffix
     }
 
@@ -70,16 +74,31 @@ class GemmaService: ObservableObject {
 
     // MARK: - Catalogue
 
+    #if SILOQUY_REDESIGN
+    // #107. The same filename on main can change underneath a released build.
+    // Update the revision, byte count and SHA-256 together after testing LiteRT.
+    private nonisolated static let e4bDownload = (
+        revision: "f254b5ba6e36f7d89cc7892e268e9877bc20f0a0",
+        bytes: Int64(3_659_530_240),
+        sha256: "0b2a8980ce155fd97673d8e820b4d29d9c7d99b8fa6806f425d969b145bd52e0"
+    )
+    #else
+    private nonisolated static let e4bDownload = (revision: "main", bytes: Int64(3_659_530_240), sha256: nil as String?)
+    #endif
+
+    nonisolated static let e4b = LocalModel(
+        id: "gemma4-e4b",
+        displayName: "Gemma 4 E4B",
+        detail: "3.4 GB · Google · recommended",
+        blurb: "The recommended model — clearly the strongest dictation cleanup in our testing. Needs ~4 GB of free memory; best on Macs with 16 GB or more.",
+        filename: "gemma4-e4b-it.litertlm",
+        downloadURL: URL(string: "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/\(e4bDownload.revision)/gemma-4-E4B-it.litertlm")!,
+        fileSizeBytes: e4bDownload.bytes,
+        downloadSHA256: e4bDownload.sha256
+    )
+
     nonisolated static let catalog: [LocalModel] = [
-        LocalModel(
-            id: "gemma4-e4b",
-            displayName: "Gemma 4 E4B",
-            detail: "3.4 GB · Google · recommended",
-            blurb: "The recommended model — clearly the strongest dictation cleanup in our testing. Needs ~4 GB of free memory; best on Macs with 16 GB or more.",
-            filename: "gemma4-e4b-it.litertlm",
-            downloadURL: URL(string: "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/gemma-4-E4B-it.litertlm")!,
-            fileSizeBytes: 3_659_530_240
-        ),
+        e4b,
         LocalModel(
             id: "gemma4-e2b",
             displayName: "Gemma 4 E2B",
@@ -91,11 +110,14 @@ class GemmaService: ObservableObject {
         ),
     ]
 
-    /// Selected local model id, readable from any isolation context —
-    /// UserDefaults-backed so nonisolated callers (history recording #19,
-    /// prompt resolution #22) see the engine's real selection.
+    /// Prompt resolution must use the same model as the engine, including when
+    /// Dev is running beside an older set of saved preferences.
     nonisolated static var currentSelectedModelID: String {
+        #if SILOQUY_REDESIGN
+        e4b.id
+        #else
         UserDefaults.standard.string(forKey: "localModelSelectedID") ?? catalog.first!.id
+        #endif
     }
 
     // MARK: - Published state
@@ -104,7 +126,7 @@ class GemmaService: ObservableObject {
     @Published var downloadStates: [String: DownloadState] = [:]
 
     /// Which model is selected (will be used for enhancement)
-    @Published var selectedModelID: String
+    @Published private(set) var selectedModelID: String
 
     /// Engine state for the currently selected model
     @Published var engineState: EngineState = .notReady
@@ -117,7 +139,10 @@ class GemmaService: ObservableObject {
     private var initializationWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     // UserDefaults is thread-safe, but this SDK does not mark it Sendable.
     nonisolated(unsafe) private let preferences: UserDefaults
+    nonisolated private let fixedModel: LocalModel?
     nonisolated let modelDirectory: URL
+    nonisolated private let readOnlyModelDirectory: URL?
+    private var activationObserver: AnyCancellable?
     private let loadEngine: @Sendable (String) async throws -> Engine
     private let generate: @Sendable (Engine, String, String) async throws -> String
     private var downloadTasks: [String: Task<Void, Error>] = [:]
@@ -130,7 +155,13 @@ class GemmaService: ObservableObject {
     // MARK: - Computed helpers (called from non-actor contexts too)
 
     nonisolated func modelPath(for model: LocalModel) -> URL {
-        modelDirectory.appendingPathComponent(model.filename)
+        let local = modelDirectory.appendingPathComponent(model.filename)
+        if let fallback = readOnlyModelDirectory?.appendingPathComponent(model.filename),
+           !FileManager.default.fileExists(atPath: local.path),
+           FileManager.default.fileExists(atPath: fallback.path) {
+            return fallback
+        }
+        return local
     }
 
     nonisolated func isDownloaded(_ model: LocalModel) -> Bool {
@@ -143,6 +174,7 @@ class GemmaService: ObservableObject {
 
     /// True when the selected model's file is present on disk.
     nonisolated var isModelDownloaded: Bool {
+        if let fixedModel { return isDownloaded(fixedModel) }
         let id = preferences.string(forKey: "localModelSelectedID")
         let model = Self.catalog.first { $0.id == id } ?? Self.catalog.first!
         return isDownloaded(model)
@@ -152,8 +184,9 @@ class GemmaService: ObservableObject {
 
     nonisolated init(
         defaults: UserDefaults = .standard,
-        modelDirectory: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Siloquy/Models", isDirectory: true),
+        modelDirectory: URL? = nil,
+        readOnlyModelDirectory: URL? = nil,
+        fixedModel: LocalModel? = nil,
         automaticallyInitialize: Bool = true,
         loadEngine: @escaping @Sendable (String) async throws -> Engine = {
             try await LocalEngineLoader.shared.load(modelPath: $0)
@@ -163,25 +196,41 @@ class GemmaService: ObservableObject {
         }
     ) {
         self.preferences = defaults
-        self.modelDirectory = modelDirectory
+        let shared = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Siloquy/Models", isDirectory: true)
+        #if LOCAL_BUILD
+        // Reuse installed models without allowing a stale Download, Import
+        // or Delete action to overwrite files owned by the released app.
+        self.modelDirectory = modelDirectory ?? AppContainer.supportDirectory.appendingPathComponent("Models", isDirectory: true)
+        self.readOnlyModelDirectory = modelDirectory == nil ? shared : readOnlyModelDirectory
+        #else
+        self.modelDirectory = modelDirectory ?? shared
+        self.readOnlyModelDirectory = readOnlyModelDirectory
+        #endif
         self.loadEngine = loadEngine
         self.generate = generate
-        // Migrate selections pointing at removed catalog entries (e.g. Qwen3,
-        // removed in #23) back to the catalog default so enhancement keeps working.
-        let savedID = defaults.string(forKey: "localModelSelectedID")
-        let validID = savedID.flatMap { id in Self.catalog.first(where: { $0.id == id })?.id }
-                      ?? Self.catalog.first!.id
-        if validID != savedID {
-            defaults.set(validID, forKey: "localModelSelectedID")
+        self.fixedModel = fixedModel
+        if let fixedModel {
+            // Pin only this instance. Leave earlier model preferences intact.
+            _selectedModelID = Published(initialValue: fixedModel.id)
+        } else {
+            // Migrate selections pointing at removed catalog entries (#23).
+            let savedID = defaults.string(forKey: "localModelSelectedID")
+            let validID = savedID.flatMap { id in Self.catalog.first(where: { $0.id == id })?.id }
+                          ?? Self.catalog.first!.id
+            if validID != savedID {
+                defaults.set(validID, forKey: "localModelSelectedID")
+            }
+            _selectedModelID = Published(initialValue: validID)
         }
-        _selectedModelID = Published(initialValue: validID)
 
         Task { @MainActor [weak self] in
             guard let self else { return }
-            // Seed download states from disk
-            for model in Self.catalog {
-                self.downloadStates[model.id] = self.isDownloaded(model) ? .downloaded : .notDownloaded
-            }
+            self.refreshDownloadStates()
+            self.activationObserver = NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+                .sink { [weak self] _ in
+                    Task { @MainActor in self?.refreshDownloadStates() }
+                }
             // Auto-init engine if the selected model is already downloaded
             if automaticallyInitialize, let selected = self.selectedModel, self.isDownloaded(selected) {
                 await self.initializeEngine()
@@ -191,8 +240,12 @@ class GemmaService: ObservableObject {
 
     // MARK: - Selection
 
+    private func permits(_ model: LocalModel) -> Bool {
+        fixedModel == nil || fixedModel?.id == model.id
+    }
+
     func selectModel(_ model: LocalModel) async {
-        guard model.id != selectedModelID else { return }
+        guard fixedModel == nil, model.id != selectedModelID else { return }
         selectedModelID = model.id
         preferences.set(model.id, forKey: "localModelSelectedID")
 
@@ -208,33 +261,156 @@ class GemmaService: ObservableObject {
 
     // MARK: - Download
 
-    func startDownload(for model: LocalModel) {
-        guard downloadStates[model.id] != .downloaded else { return }
-        downloadTasks[model.id]?.cancel()
+    #if SILOQUY_REDESIGN
+    private var downloadIDs: [String: UUID] = [:]
 
+    var needsSetup: Bool {
+        if case .error = engineState { return true }
+        return !isModelDownloaded
+    }
+
+    func repairModel() {
+        guard let model = selectedModel, case .error = engineState,
+              !isGenerating, initialization == nil, isDownloaded(model) else { return }
+        beginDownload(for: model)
+    }
+
+    /// Check only newly downloaded files. Stream off the main actor so Cancel
+    /// remains available without loading several gigabytes into memory.
+    nonisolated private static func verifyDownload(_ source: URL, for model: LocalModel) async throws {
+        try Task.checkCancellation()
+        let size = try FileManager.default.attributesOfItem(atPath: source.path)[.size] as? NSNumber
+        guard let size, size.int64Value == model.fileSizeBytes else {
+            throw GemmaError.downloadFailed("The file size doesn’t match the expected model. Try downloading it again.")
+        }
+        guard let expected = model.downloadSHA256 else { return }
+        let file = try FileHandle(forReadingFrom: source)
+        defer { try? file.close() }
+        var hash = SHA256()
+        while true {
+            try Task.checkCancellation()
+            let data = try autoreleasepool { try file.read(upToCount: 4 * 1024 * 1024) }
+            guard let chunk = data, !chunk.isEmpty else { break }
+            hash.update(data: chunk)
+        }
+        let digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
+        guard digest == expected else {
+            throw GemmaError.downloadFailed("The model failed its integrity check. Try downloading it again.")
+        }
+    }
+
+    /// Verify the replacement before touching the local copy. The shared
+    /// production directory is only a read fallback, never a destination.
+    func installDownload(_ source: URL, for model: LocalModel,
+                         validate: (URL) -> Bool = { Capabilities(modelPath: $0.path) != nil }) async throws {
+        let id = downloadIDs[model.id]
+        try await Self.verifyDownload(source, for: model)
+        try Task.checkCancellation()
+        guard downloadIDs[model.id] == id else { throw CancellationError() }
+        guard validate(source) else {
+            throw GemmaError.downloadFailed("The downloaded model is incomplete or unreadable.")
+        }
+        guard !isGenerating, initialization == nil else { throw GemmaError.busy }
+        let manager = FileManager.default
+        let destination = modelDirectory.appendingPathComponent(model.filename)
+        if manager.fileExists(atPath: destination.path) {
+            _ = try manager.replaceItemAt(destination, withItemAt: source)
+        } else {
+            try manager.moveItem(at: source, to: destination)
+        }
+        if selectedModelID == model.id { discardEngine() }
+    }
+    #endif
+
+    func refreshDownloadStates() {
+        for model in Self.catalog where permits(model) {
+            let state = downloadStates[model.id]
+            if case .downloading = state { continue }
+            let installed = isDownloaded(model)
+            #if SILOQUY_REDESIGN
+            // A failed repair deliberately keeps the previous file. Its
+            // presence alone doesn't make the error go away on activation.
+            if installed, case .error = state, case .error = engineState { continue }
+            #endif
+            if !installed {
+                if engineModelID == model.id || initialization?.modelID == model.id {
+                    discardEngine()
+                }
+                if case .error = state { continue }
+            }
+            let refreshed: DownloadState = installed ? .downloaded : .notDownloaded
+            if state != refreshed { downloadStates[model.id] = refreshed }
+        }
+    }
+
+    func startDownload(for model: LocalModel) {
+        guard permits(model) else { return }
+        refreshDownloadStates()
+        guard !isDownloaded(model) else { return }
+        beginDownload(for: model)
+    }
+
+    private func beginDownload(for model: LocalModel) {
+        if case .downloading = downloadStates[model.id] { return }
+        downloadTasks[model.id]?.cancel()
+        #if SILOQUY_REDESIGN
+        downloadIDs[model.id] = UUID()
+        downloadStates[model.id] = .downloading(0)
+        #endif
         downloadTasks[model.id] = Task {
+            #if SILOQUY_REDESIGN
+            guard !Task.isCancelled else { return }
+            let id = downloadIDs[model.id]
+            defer {
+                if downloadIDs[model.id] == id {
+                    downloadIDs[model.id] = nil
+                    downloadTasks[model.id] = nil
+                }
+            }
+            #endif
             do {
                 try await performDownload(for: model)
             } catch is CancellationError {
+                #if SILOQUY_REDESIGN
+                guard downloadIDs[model.id] == id else { return }
+                downloadStates[model.id] = isDownloaded(model) ? .downloaded : .notDownloaded
+                #else
                 self.downloadStates[model.id] = .notDownloaded
+                #endif
             } catch {
+                #if SILOQUY_REDESIGN
+                guard downloadIDs[model.id] == id else { return }
+                #endif
                 self.downloadStates[model.id] = .error(error.localizedDescription)
             }
         }
     }
 
     func cancelDownload(for model: LocalModel) {
+        guard permits(model) else { return }
         downloadTasks[model.id]?.cancel()
         downloadTasks[model.id] = nil
         // Actually stop the transfer. Cancelling the Swift Task leaves the URLSession
         // download running, so progress kept advancing and Cancel did nothing (#30).
         downloadSessions[model.id]?.invalidateAndCancel()
         downloadSessions[model.id] = nil
+        #if SILOQUY_REDESIGN
+        downloadIDs[model.id] = nil
+        downloadStates[model.id] = isDownloaded(model) ? .downloaded : .notDownloaded
+        #else
         downloadStates[model.id] = .notDownloaded
+        #endif
     }
 
     private func performDownload(for model: LocalModel) async throws {
         try FileManager.default.createDirectory(at: modelDirectory, withIntermediateDirectories: true)
+        #if SILOQUY_REDESIGN
+        let id = downloadIDs[model.id]
+        if let available = try modelDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage, available < model.fileSizeBytes {
+            throw GemmaError.downloadFailed("Free up \(model.formattedSize) on this Mac and try again.")
+        }
+        #endif
         downloadStates[model.id] = .downloading(0)
 
         let downloadedURL: URL
@@ -247,6 +423,9 @@ class GemmaService: ObservableObject {
                             // Ignore late callbacks after a cancel (session cleared) so a
                             // stale tick can't overwrite the "not downloaded" state.
                             guard let self, self.downloadSessions[model.id] != nil else { return }
+                            #if SILOQUY_REDESIGN
+                            guard self.downloadIDs[model.id] == id else { return }
+                            #endif
                             self.downloadStates[model.id] = .downloading(progress)
                         }
                     }
@@ -259,6 +438,9 @@ class GemmaService: ObservableObject {
                 session.downloadTask(with: model.downloadURL).resume()
             }
         } catch {
+            #if SILOQUY_REDESIGN
+            guard downloadIDs[model.id] == id else { throw CancellationError() }
+            #endif
             downloadSessions[model.id] = nil
             // An invalidated/cancelled session surfaces as URLError.cancelled — treat it as a
             // cancellation so the catch in startDownload returns to "not downloaded" cleanly.
@@ -267,15 +449,21 @@ class GemmaService: ObservableObject {
             }
             throw error
         }
+        #if SILOQUY_REDESIGN
+        defer { try? FileManager.default.removeItem(at: downloadedURL) }
+        guard downloadIDs[model.id] == id else { throw CancellationError() }
         downloadSessions[model.id] = nil
-
         try Task.checkCancellation()
-
-        let dest = modelPath(for: model)
+        try await installDownload(downloadedURL, for: model)
+        #else
+        downloadSessions[model.id] = nil
+        try Task.checkCancellation()
+        let dest = modelDirectory.appendingPathComponent(model.filename)
         if FileManager.default.fileExists(atPath: dest.path) {
             try FileManager.default.removeItem(at: dest)
         }
         try FileManager.default.moveItem(at: downloadedURL, to: dest)
+        #endif
         downloadStates[model.id] = .downloaded
 
         // Auto-init engine if this became the selected model
@@ -287,9 +475,14 @@ class GemmaService: ObservableObject {
     // MARK: - Import
 
     func importModel(from sourceURL: URL, as model: LocalModel) {
+        guard permits(model) else { return }
         do {
             try FileManager.default.createDirectory(at: modelDirectory, withIntermediateDirectories: true)
-            let dest = modelPath(for: model)
+            let dest = modelDirectory.appendingPathComponent(model.filename)
+            guard sourceURL.resolvingSymlinksInPath() != dest.resolvingSymlinksInPath() else {
+                refreshDownloadStates()
+                return
+            }
             if FileManager.default.fileExists(atPath: dest.path) {
                 try FileManager.default.removeItem(at: dest)
             }
@@ -307,11 +500,12 @@ class GemmaService: ObservableObject {
     // MARK: - Delete
 
     func deleteModel(_ model: LocalModel) {
+        guard permits(model) else { return }
         if engineModelID == model.id || initialization?.modelID == model.id {
             discardEngine()
         }
-        try? FileManager.default.removeItem(at: modelPath(for: model))
-        downloadStates[model.id] = .notDownloaded
+        try? FileManager.default.removeItem(at: modelDirectory.appendingPathComponent(model.filename))
+        downloadStates[model.id] = isDownloaded(model) ? .downloaded : .notDownloaded
     }
 
     // MARK: - Engine Initialization
@@ -319,6 +513,9 @@ class GemmaService: ObservableObject {
     func initializeEngine() async {
         guard !Task.isCancelled else { return }
         guard let model = selectedModel, isDownloaded(model) else { return }
+        #if SILOQUY_REDESIGN
+        if case .downloading = downloadStates[model.id] { return }
+        #endif
 
         // Already warm for this model
         if engineModelID == model.id, engineState == .ready { return }
@@ -569,7 +766,11 @@ enum GemmaError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .modelNotDownloaded:
+            #if SILOQUY_REDESIGN
+            return "Download Gemma 4 E4B in Settings → Writing tools."
+            #else
             return "No local model downloaded. Please download one in Settings → AI Provider."
+            #endif
         case .downloadFailed(let msg):
             return "Download failed: \(msg)"
         case .initializationFailed(let msg):

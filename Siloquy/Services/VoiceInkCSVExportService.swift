@@ -23,22 +23,41 @@ class VoiceInkCSVExportService {
         }
     }
     
-    private func generateCSV(for transcriptions: [Transcription]) -> String {
+    func generateCSV(for transcriptions: [Transcription]) -> String {
+        #if SILOQUY_REDESIGN
+        // Keep the v0.18 column order for scripts that import by position.
         var csvString = "Original Transcript,Enhanced Transcript,Enhancement Model,Prompt Name,Transcription Model,Power Mode,Enhancement Time,Transcription Time,Timestamp,Duration\n"
+        #else
+        var csvString = "Original Transcript,Enhanced Transcript,Enhancement Model,Prompt Name,Transcription Model,Enhancement Time,Transcription Time,Timestamp,Duration\n"
+        #endif
 
         for transcription in transcriptions {
+            #if SILOQUY_REDESIGN
+            let originalText = escapeCSVString(transcription.historyRawText ?? "")
+            let enhancedText = escapeCSVString(transcription.historyEnhancedText ?? "")
+            #else
             let originalText = escapeCSVString(transcription.text)
             let enhancedText = escapeCSVString(transcription.enhancedText ?? "")
+            #endif
             let enhancementModel = escapeCSVString(transcription.aiEnhancementModelName ?? "")
             let promptName = escapeCSVString(transcription.promptName ?? "")
             let transcriptionModel = escapeCSVString(transcription.transcriptionModelName ?? "")
-            let powerMode = escapeCSVString(powerModeDisplay(name: transcription.powerModeName, emoji: transcription.powerModeEmoji))
             let enhancementTime = transcription.enhancementDuration ?? 0
             let transcriptionTime = transcription.transcriptionDuration ?? 0
             let timestamp = transcription.timestamp.ISO8601Format()
             let duration = transcription.duration
 
-            let row = "\(originalText),\(enhancedText),\(enhancementModel),\(promptName),\(transcriptionModel),\(powerMode),\(enhancementTime),\(transcriptionTime),\(timestamp),\(duration)\n"
+            #if SILOQUY_REDESIGN
+            let legacyMode = [transcription.powerModeEmoji, transcription.powerModeName]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+            let row = [originalText, enhancedText, enhancementModel, promptName, transcriptionModel,
+                       escapeCSVString(legacyMode), String(enhancementTime), String(transcriptionTime),
+                       timestamp, String(duration)].joined(separator: ",") + "\n"
+            #else
+            let row = "\(originalText),\(enhancedText),\(enhancementModel),\(promptName),\(transcriptionModel),\(enhancementTime),\(transcriptionTime),\(timestamp),\(duration)\n"
+            #endif
             csvString.append(row)
         }
 
@@ -47,22 +66,12 @@ class VoiceInkCSVExportService {
 
     private func escapeCSVString(_ string: String) -> String {
         let escapedString = string.replacingOccurrences(of: "\"", with: "\"\"")
-        if escapedString.contains(",") || escapedString.contains("\n") {
-            return "\"\(escapedString)\""
-        }
+        #if SILOQUY_REDESIGN
+        let needsQuotes = string.contains { $0 == "," || $0 == "\"" || $0.isNewline }
+        #else
+        let needsQuotes = escapedString.contains(",") || escapedString.contains("\n")
+        #endif
+        if needsQuotes { return "\"\(escapedString)\"" }
         return escapedString
-    }
-
-    private func powerModeDisplay(name: String?, emoji: String?) -> String {
-        switch (emoji?.trimmingCharacters(in: .whitespacesAndNewlines), name?.trimmingCharacters(in: .whitespacesAndNewlines)) {
-        case let (.some(emojiValue), .some(nameValue)) where !emojiValue.isEmpty && !nameValue.isEmpty:
-            return "\(emojiValue) \(nameValue)"
-        case let (.some(emojiValue), _) where !emojiValue.isEmpty:
-            return emojiValue
-        case let (_, .some(nameValue)) where !nameValue.isEmpty:
-            return nameValue
-        default:
-            return ""
-        }
     }
 }

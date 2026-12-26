@@ -67,7 +67,8 @@ struct MetricsContent: View {
     @State private var hasLoadedMetricsSnapshot: Bool = false
     @State private var metricsTask: Task<Void, Never>?
     @State private var isModelStatsPanelPresented = false
-    @State private var isAccessibilityEnabled = AXIsProcessTrusted()
+    @State private var access = DictationAccess.read()
+    @StateObject private var accessibilityGuide = AccessibilityGuide()
     @State private var scope: DashboardScope = .allDevices
     /// Device awaiting delete confirmation. Deleting discards session history, so it is
     /// offered only on already-archived devices and never happens on a single click.
@@ -105,7 +106,7 @@ struct MetricsContent: View {
                 GeometryReader { geometry in
                     ScrollView {
                         VStack(spacing: 24) {
-                            if !isAccessibilityEnabled {
+                            if !access.allowed && access.pane.supportsDrag {
                                 accessibilityPermissionCallout
                             }
 
@@ -121,10 +122,12 @@ struct MetricsContent: View {
                                 devicesSection
                             }
 
+                            #if !SILOQUY_REDESIGN
                             HStack(alignment: .top, spacing: 18) {
                                 HelpAndResourcesSection()
                                 DashboardPromotionsSection(licenseState: licenseState)
                             }
+                            #endif
 
                             Spacer(minLength: 4)
 
@@ -155,6 +158,7 @@ struct MetricsContent: View {
             }
         }
         .onDisappear {
+            accessibilityGuide.dismiss()
             metricsTask?.cancel()
         }
         .overlay {
@@ -204,26 +208,20 @@ struct MetricsContent: View {
     private var accessibilityPermissionCallout: some View {
         PermissionCard(
             icon: "hand.raised",
-            title: "Accessibility Access",
-            description: "Siloquy needs Accessibility permission to work reliably across your entire Mac",
-            isGranted: isAccessibilityEnabled,
+            title: access.pane.title,
+            description: accessibilityGuide.requested && !access.limited ? access.manualSteps : access.detail,
+            isGranted: access.allowed,
             buttonTitle: "Open System Settings",
-            buttonAction: openAccessibilitySettings,
+            buttonAction: { accessibilityGuide.show($access) },
             checkPermission: refreshAccessibilityStatus,
-            infoTipMessage: "Siloquy uses Accessibility to work reliably across apps."
+            infoTipMessage: "You can also record from the menu bar and choose Copy when you finish."
         )
     }
 
     private func refreshAccessibilityStatus() {
-        isAccessibilityEnabled = AXIsProcessTrusted()
+        access = .read()
     }
 
-    private func openAccessibilitySettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-    
     private func loadMetricsEfficiently() async {
         do {
             let loaded = try await DashboardMetricsLoader.load(
@@ -257,7 +255,7 @@ struct MetricsContent: View {
         GeometryReader { geometry in
             ScrollView {
                 VStack(spacing: 24) {
-                    if !isAccessibilityEnabled {
+                    if !access.allowed && access.pane.supportsDrag {
                         accessibilityPermissionCallout
                     }
 
@@ -265,9 +263,9 @@ struct MetricsContent: View {
                         Image(systemName: "waveform")
                             .font(.system(size: 56, weight: .semibold))
                             .foregroundColor(.secondary)
-                        Text("No Recorder Sessions Yet")
+                        Text("No dictations yet")
                             .font(.title3.weight(.semibold))
-                        Text("Start your first recording to unlock value insights.")
+                        Text("Your word count, pace and time saved appear here after your first dictation.")
                             .foregroundColor(.secondary)
                     }
                     .frame(maxWidth: .infinity)
@@ -283,6 +281,23 @@ struct MetricsContent: View {
     // MARK: - Sections
     
     private var heroSection: some View {
+        #if SILOQUY_REDESIGN
+        HStack(alignment: .firstTextBaseline, spacing: 20) {
+            VStack(alignment: .leading, spacing: 6) {
+                WorkspaceTitle("Statistics")
+                Text(heroSubtitle).font(.title3).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if hasLoadedMetricsSnapshot && timeSaved > 0 {
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(formattedTimeSaved)
+                        .font(.system(size: 24, weight: .semibold, design: .serif))
+                        .foregroundStyle(Color.siloquyInk)
+                    Text("Estimated time saved at 35 WPM").foregroundStyle(.secondary)
+                }
+            }
+        }
+        #else
         VStack(spacing: 10) {
             HStack {
                 Spacer(minLength: 0)
@@ -333,6 +348,7 @@ struct MetricsContent: View {
                 .strokeBorder(Color.white.opacity(0.1), lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.08), radius: 30, x: 0, y: 16)
+        #endif
     }
     
     private var metricsSection: some View {
@@ -394,7 +410,7 @@ struct MetricsContent: View {
 
             Spacer(minLength: 8)
 
-            Picker("", selection: $scope) {
+            Picker("Statistics for", selection: $scope) {
                 Text("All devices").tag(DashboardScope.allDevices)
                 Text("This Mac").tag(DashboardScope.thisMac)
             }
@@ -639,7 +655,9 @@ struct MetricsContent: View {
             }
             .buttonStyle(.plain)
             .help("View transcription and enhancement model performance")
+            #if !SILOQUY_REDESIGN
             CopySystemInfoButton()
+            #endif
         }
     }
     
@@ -862,7 +880,7 @@ private enum Formatters {
     }
 }
 
-private struct CopySystemInfoButton: View {
+struct CopySystemInfoButton: View {
     @State private var isCopied: Bool = false
 
     var body: some View {

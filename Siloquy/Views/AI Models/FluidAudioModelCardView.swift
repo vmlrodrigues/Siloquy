@@ -132,11 +132,13 @@ struct FluidAudioModelCardView: View {
 
             if isDownloaded {
                 Menu {
+                    #if !SILOQUY_REDESIGN
                     Button(action: {
                         fluidAudioModelManager.deleteFluidAudioModel(model)
                     }) {
                         Label("Delete Model", systemImage: "trash")
                     }
+                    #endif
 
                     Button {
                         fluidAudioModelManager.showFluidAudioModelInFinder(model)

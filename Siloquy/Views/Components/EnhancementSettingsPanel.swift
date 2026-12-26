@@ -54,26 +54,6 @@ struct EnhancementSettingsPanel: View {
                 }
 
                 Section {
-                    Toggle(isOn: $enhancementService.useClipboardContext) {
-                        HStack(spacing: 4) {
-                            Text("Clipboard Context")
-                            InfoTip("Use clipboard text to understand context for better enhancement.")
-                        }
-                    }
-                    .toggleStyle(.switch)
-
-                    Toggle(isOn: $enhancementService.useScreenCaptureContext) {
-                        HStack(spacing: 4) {
-                            Text("Screen Context")
-                            InfoTip("Capture on-screen text to understand context for better enhancement.")
-                        }
-                    }
-                    .toggleStyle(.switch)
-                } header: {
-                    Text("Context")
-                }
-
-                Section {
                     VStack(alignment: .leading, spacing: 0) {
                         HStack {
                             Toggle(isOn: Binding(
@@ -150,7 +130,7 @@ struct EnhancementSettingsPanel: View {
                 } header: {
                     HStack(spacing: 4) {
                         Text("Request Timeout")
-                        InfoTip("Set how long to wait for the AI provider to respond. If no response is received within this duration, you can either fail immediately and paste the original transcription, or retry the request (up to 3 attempts).")
+                        InfoTip("Choose how long to wait for enhancement. If time runs out, Siloquy can paste the original transcription or try again (up to 3 attempts).")
                     }
                 }
 

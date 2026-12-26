@@ -21,7 +21,18 @@ class WindowManager: NSObject {
         super.init()
     }
     
-    func configureWindow(_ window: NSWindow) {
+    func configure(_ window: NSWindow, forSetup setup: Bool) {
+        let role = setup ? Self.onboardingWindowIdentifier : Self.mainWindowIdentifier
+        guard window.identifier != role else { return }
+        if setup {
+            if mainWindow === window { mainWindow = nil }
+            configureOnboardingPanel(window)
+        } else {
+            configureWindow(window)
+        }
+    }
+
+    private func configureWindow(_ window: NSWindow) {
         if let existingWindow = NSApplication.shared.windows.first(where: { $0.identifier == Self.mainWindowIdentifier && $0 != window }) {
             logger.notice("configureWindow: duplicate detected, reusing existing window")
             window.close()
@@ -38,6 +49,7 @@ class WindowManager: NSObject {
         window.isReleasedWhenClosed = false
         // CFBundleName is "Siloquy Dev" in `make local` builds — keeps Mission Control
         // and the window switcher honest about which build this is.
+        window.standardWindowButton(.closeButton)?.isEnabled = true
         window.title = (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? "Siloquy"
         window.collectionBehavior = [.fullScreenPrimary]
         window.level = .normal
@@ -64,7 +76,7 @@ class WindowManager: NSObject {
         }
     }
     
-    func configureOnboardingPanel(_ window: NSWindow) {
+    private func configureOnboardingPanel(_ window: NSWindow) {
         if window.identifier == nil || window.identifier != Self.onboardingWindowIdentifier {
             window.identifier = Self.onboardingWindowIdentifier
         }
@@ -78,11 +90,18 @@ class WindowManager: NSObject {
         window.backgroundColor = .clear
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        window.title = "Siloquy Onboarding"
+        window.title = "Siloquy · Setup"
+        window.standardWindowButton(.closeButton)?.isEnabled = false
+        if !didApplyInitialPlacement { window.center() }
         window.isOpaque = false
-        window.minSize = NSSize(width: 900, height: 780)
+        window.minSize = NSSize(width: 900, height: 620)
         window.makeKeyAndOrderFront(nil)
         clearInitialFocus(from: window)
+    }
+
+    func showSetup() {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.windows.first { $0.identifier == Self.onboardingWindowIdentifier }?.makeKeyAndOrderFront(nil)
     }
 
     func registerMainWindow(_ window: NSWindow) {

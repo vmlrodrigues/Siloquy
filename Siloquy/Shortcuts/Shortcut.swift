@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import IOKit.hidsystem
 
 struct Shortcut: Codable, Equatable {
     enum Kind: String, Codable {
@@ -34,6 +35,23 @@ struct Shortcut: Codable, Equatable {
 
     var displayString: String {
         displayTokens.joined(separator: " + ")
+    }
+
+    /// Preserve the side of a modifier key in instructions. Chords already
+    /// include their symbols and don't need an extra key name.
+    var instructionLabel: String {
+        guard isModifierOnly else { return displayTokens.joined() }
+        return displayString
+            .replacingOccurrences(of: "⌥", with: "Option")
+            .replacingOccurrences(of: "⌘", with: "Command")
+            .replacingOccurrences(of: "⌃", with: "Control")
+            .replacingOccurrences(of: "⇧", with: "Shift")
+    }
+
+    var instructionWithSymbol: String {
+        guard isSingleModifierOnly, let symbol = modifierFlags.shortcutDisplayTokens.first,
+              symbol != "Fn" else { return instructionLabel }
+        return "\(instructionLabel) \(symbol)"
     }
 
     var displayTokens: [String] {
@@ -86,7 +104,14 @@ struct Shortcut: Codable, Equatable {
     }
 
     func matchesKeyEvent(keyCode eventKeyCode: UInt16, modifierFlags eventModifierFlags: NSEvent.ModifierFlags) -> Bool {
-        kind == .key &&
+        #if LOCAL_BUILD
+        // Check the side before normalisation strips the device bits.
+        // Right Command combinations pass through to other apps in Dev.
+        if eventModifierFlags.rawValue & UInt(NX_DEVICERCMDKEYMASK) != 0 {
+            return false
+        }
+        #endif
+        return kind == .key &&
             keyCode == eventKeyCode &&
             modifierFlags == Self.normalizedModifierFlags(eventModifierFlags, forKeyCode: eventKeyCode)
     }
@@ -230,9 +255,24 @@ struct Shortcut: Codable, Equatable {
         return qwertyFallbackKeyNames[keyCode] ?? "Key \(keyCode)"
     }
 
+    #if SILOQUY_REDESIGN
+    /// Plain Dvorak and Dvorak–QWERTY ⌘ have different V positions while
+    /// Command is held. Never guess a key on an unrecognised layout.
+    @MainActor static func commandPasteKey(layout: TISInputSource? = nil) -> UInt16? {
+        guard let source = layout ?? TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else { return nil }
+        return (UInt16(0)...UInt16(127)).first { code in
+            layoutCharacter(source: source, keyCode: code, modifiers: UInt32(cmdKey >> 8))?.lowercased() == "v"
+        }
+    }
+    #endif
+
     private static func characterForCurrentKeyboardLayout(keyCode: UInt16) -> String? {
-        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
-              let layoutDataRef = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else {
+        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return nil }
+        return layoutCharacter(source: source, keyCode: keyCode, modifiers: 0)
+    }
+
+    private static func layoutCharacter(source: TISInputSource, keyCode: UInt16, modifiers: UInt32) -> String? {
+        guard let layoutDataRef = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else {
             return nil
         }
 
@@ -250,7 +290,7 @@ struct Shortcut: Codable, Equatable {
                 keyboardLayout,
                 keyCode,
                 UInt16(kUCKeyActionDown),
-                0,
+                modifiers,
                 UInt32(LMGetKbdType()),
                 UInt32(kUCKeyTranslateNoDeadKeysMask),
                 &deadKeyState,

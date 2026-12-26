@@ -4,6 +4,9 @@ import Foundation
 enum StreamingTranscriptionEvent {
     case sessionStarted
     case partial(text: String)
+    #if SILOQUY_REDESIGN
+    case confirmed(text: String)
+    #endif
     case committed(text: String)
     case error(Error)
 }

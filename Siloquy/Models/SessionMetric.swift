@@ -12,6 +12,7 @@ final class SessionMetric {
     var transcriptionModelName: String?
     var transcriptionDuration: TimeInterval?
     var speedFactor: Double?
+    // Preserve the existing SwiftData schema for historical records.
     var powerModeName: String?
     var aiEnhancementModelName: String?
     var enhancementDuration: TimeInterval?
@@ -27,7 +28,6 @@ final class SessionMetric {
         transcriptionModelName: String?,
         transcriptionDuration: TimeInterval?,
         speedFactor: Double?,
-        powerModeName: String?,
         aiEnhancementModelName: String?,
         enhancementDuration: TimeInterval?,
         deviceID: String? = nil,
@@ -42,7 +42,6 @@ final class SessionMetric {
         self.transcriptionModelName = transcriptionModelName
         self.transcriptionDuration = transcriptionDuration
         self.speedFactor = speedFactor
-        self.powerModeName = powerModeName
         self.aiEnhancementModelName = aiEnhancementModelName
         self.enhancementDuration = enhancementDuration
         // Stamp the record with its origin machine so synced stats can be attributed

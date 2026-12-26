@@ -14,6 +14,9 @@ final class SessionMetricMigrationService {
 
     @discardableResult
     func runIfNeeded(modelContainer: ModelContainer) -> Task<Void, Never>? {
+        #if SILOQUY_REDESIGN
+        guard modelContainer.hasPersistentStores else { return nil }
+        #endif
         guard !UserDefaults.standard.bool(forKey: completionKey), !isRunning else { return nil }
         isRunning = true
 
@@ -62,7 +65,6 @@ final class SessionMetricMigrationService {
                         transcriptionModelName: transcription.transcriptionModelName,
                         transcriptionDuration: transcriptionDuration,
                         speedFactor: speedFactor,
-                        powerModeName: transcription.powerModeName,
                         aiEnhancementModelName: transcription.aiEnhancementModelName,
                         enhancementDuration: enhancementDuration
                     )

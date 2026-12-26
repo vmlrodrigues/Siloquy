@@ -4,6 +4,24 @@ import Testing
 
 @MainActor
 struct ModelDownloadRecoveryTests {
+    #if SILOQUY_REDESIGN && LOCAL_BUILD
+    @Test func localParakeetRecoveryCannotDeleteAnInstalledModel() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: root) }
+        let shared = root.appendingPathComponent("shared", isDirectory: true)
+        let local = root.appendingPathComponent("dev/model", isDirectory: true)
+        try files.createDirectory(at: shared, withIntermediateDirectories: true)
+        let original = Data("fixture".utf8)
+        try original.write(to: shared.appendingPathComponent("vocabulary"))
+        try FluidAudioModelManager.seedDevCache(from: shared, to: local)
+        #expect(try Data(contentsOf: local.appendingPathComponent("vocabulary")) == original)
+        // Simulate a failed SDK load and subsequent repair.
+        try files.removeItem(at: local)
+        #expect(try Data(contentsOf: shared.appendingPathComponent("vocabulary")) == original)
+    }
+    #endif
+
     private func model(_ name: String) throws -> FluidAudioModel {
         try #require(TranscriptionModelRegistry.models.first { $0.name == name } as? FluidAudioModel)
     }

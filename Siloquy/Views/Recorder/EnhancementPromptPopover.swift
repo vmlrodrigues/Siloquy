@@ -3,8 +3,53 @@ import SwiftUI
 // Enhancement Prompt Popover for recorder views
 struct EnhancementPromptPopover: View {
     @EnvironmentObject var enhancementService: AIEnhancementService
-    @State private var selectedPrompt: CustomPrompt?
-    
+    #if SILOQUY_REDESIGN
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var shortcuts = DevShortcutHints.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("This dictation only")
+                .font(.headline)
+                .padding(.horizontal, 8)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    row(nil, shortcut: enhancementService.isEnhancementEnabled ? shortcuts.availableLabel(for: .toggleEnhancement) : nil)
+                    ForEach(enhancementService.allPrompts) { prompt in
+                        row(prompt, shortcut: shortcuts.availableLabel(for: .writingPrompt(prompt.id)))
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .frame(width: 284, height: min(350, 91 + CGFloat(enhancementService.allPrompts.count) * 34))
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func row(_ prompt: CustomPrompt?, shortcut: String?) -> some View {
+        let selected = prompt?.id == enhancementService.output(for: .recording)?.id
+        return Button {
+            enhancementService.selectOutput(prompt, for: .recording)
+            dismiss()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark").opacity(selected ? 1 : 0)
+                    .accessibilityHidden(true)
+                if let flag = prompt?.flagIcon { Text(flag).accessibilityHidden(true) }
+                Text(prompt?.devActionTitle ?? "Original").lineLimit(1)
+                Spacer()
+                if let shortcut { Text(shortcut).foregroundStyle(.secondary).fixedSize() }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .background(.white.opacity(selected ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 5))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+    #else
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             // Enhancement Toggle at the top
@@ -28,7 +73,7 @@ struct EnhancementPromptPopover: View {
                     ForEach(enhancementService.allPrompts) { prompt in
                         EnhancementPromptRow(
                             prompt: prompt,
-                            isSelected: selectedPrompt?.id == prompt.id,
+                            isSelected: enhancementService.activePrompt?.id == prompt.id,
                             isDisabled: !enhancementService.isEnhancementEnabled,
                             action: {
                                 // If enhancement is disabled, enable it first
@@ -36,7 +81,6 @@ struct EnhancementPromptPopover: View {
                                     enhancementService.isEnhancementEnabled = true
                                 }
                                 enhancementService.setActivePrompt(prompt)
-                                selectedPrompt = prompt
                             }
                         )
                     }
@@ -49,23 +93,18 @@ struct EnhancementPromptPopover: View {
         .padding(.vertical, 8)
         .background(Color.black)
         .environment(\.colorScheme, .dark)
-        .onAppear {
-            // Set the initially selected prompt
-            selectedPrompt = enhancementService.activePrompt
-        }
-        .onChange(of: enhancementService.selectedPromptId) { oldValue, newValue in
-            selectedPrompt = enhancementService.activePrompt
-        }
     }
+    #endif
 }
 
+#if !SILOQUY_REDESIGN
 // Row view for each enhancement prompt in the popover
 struct EnhancementPromptRow: View {
     let prompt: CustomPrompt
     let isSelected: Bool
     let isDisabled: Bool
     let action: () -> Void
-    
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
@@ -101,4 +140,5 @@ struct EnhancementPromptRow: View {
         .background(isSelected ? Color.white.opacity(0.1) : Color.clear)
         .cornerRadius(4)
     }
-} 
+}
+#endif

@@ -31,7 +31,8 @@ actor LocalEngineLoader {
         let supportsMTP = Capabilities(modelPath: modelPath)?.hasSpeculativeDecodingSupport() ?? false
         let cacheRoot = cacheDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("Siloquy/LiteRT-LM", isDirectory: true)
+                .appendingPathComponent(AppContainer.assetDirectory, isDirectory: true)
+                .appendingPathComponent("LiteRT-LM", isDirectory: true)
         return try await load(supportsMTP: supportsMTP) { [logger] attempt in
             // A failed MTP initialization can leave incomplete cache files.
             // Normal Metal and CPU must not reuse that attempt's cache.

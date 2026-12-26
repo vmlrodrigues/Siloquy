@@ -8,3 +8,9 @@ enum RecordingState: Equatable {
     case enhancing
     case busy
 }
+
+/// A recording started by the first key of a chord was never a dictation.
+enum RecordingCancellation {
+    case standard
+    case interruptedShortcut
+}

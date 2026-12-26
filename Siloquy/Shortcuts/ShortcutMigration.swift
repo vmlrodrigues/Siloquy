@@ -29,6 +29,7 @@ struct ShortcutBackup: Codable {
     }
 }
 
+#if !SILOQUY_REDESIGN
 enum ShortcutMigration {
     static func migrateLegacyShortcutsIfNeeded() {
         migrateLegacyCustomRecordingShortcutsIfNeeded()
@@ -43,10 +44,6 @@ enum ShortcutMigration {
 
         for action in ShortcutAction.legacyKeyboardShortcutActions {
             migrateLegacyKeyboardShortcut(for: action)
-        }
-
-        for config in PowerModeManager.shared.configurations {
-            migrateLegacyKeyboardShortcut(for: .powerMode(config.id))
         }
 
         UserDefaults.standard.set(true, forKey: migrationKey)
@@ -285,13 +282,11 @@ enum ShortcutMigration {
             return "quickAddToDictionary"
         case .toggleEnhancement:
             return "toggleEnhancement"
-        case .powerMode(let id):
-            return "powerMode_\(id.uuidString)"
         case .dictationLanguage:
             // Introduced after the migration away from KeyboardShortcuts — nothing to
             // carry over.
             return nil
-        case .miniRecorderEscape, .miniRecorderPrompt, .miniRecorderPowerMode:
+        case .miniRecorderEscape, .miniRecorderPrompt:
             return nil
         }
     }
@@ -351,3 +346,4 @@ enum ShortcutMigration {
         return value
     }
 }
+#endif

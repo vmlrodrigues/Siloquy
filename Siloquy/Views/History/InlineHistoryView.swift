@@ -15,6 +15,12 @@ struct InlineHistoryView: View {
     @State private var hasMoreContent = true
     @State private var lastTimestamp: Date?
     @State private var isViewCurrentlyVisible = false
+    #if SILOQUY_REDESIGN
+    @ObservedObject private var cleanup = TranscriptionAutoCleanupService.shared
+    @State private var selectedAllPages = false
+    @State private var deletionFailed = false
+    @State private var confirmingTextOnly = false
+    #endif
 
     private let exportService = VoiceInkCSVExportService()
     private let pageSize = 20
@@ -58,7 +64,13 @@ struct InlineHistoryView: View {
     }
 
     private var allSelected: Bool {
+        #if SILOQUY_REDESIGN
+        guard selectedAllPages || !hasMoreContent else { return false }
+        let selectable = displayedTranscriptions.filter(cleanup.canSelect)
+        return !selectable.isEmpty && selectable.allSatisfy { selectedTranscriptions.contains($0) }
+        #else
         !displayedTranscriptions.isEmpty && displayedTranscriptions.allSatisfy { selectedTranscriptions.contains($0) }
+        #endif
     }
 
     private var panelTranscription: Transcription? {
@@ -79,6 +91,20 @@ struct InlineHistoryView: View {
 
             if !selectedTranscriptions.isEmpty {
                 Divider()
+                #if SILOQUY_REDESIGN
+                if deletionFailed {
+                    HStack {
+                        Label("Couldn’t delete the selected items. Some audio may already be gone.",
+                              systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Retry") { deleteSelectedTranscriptions() }
+                        Button("Delete text only…") { confirmingTextOnly = true }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 10)
+                }
+                #endif
                 selectionBar
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -130,9 +156,44 @@ struct InlineHistoryView: View {
         .onDisappear {
             isViewCurrentlyVisible = false
         }
+        #if SILOQUY_REDESIGN
+        .alert("Delete only the selected text?", isPresented: $confirmingTextOnly) {
+            Button("Delete text", role: .destructive) {
+                deleteSelectedTranscriptions(textOnly: true)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The text will be permanently removed from History. Any remaining recordings will stay on disk and won’t be linked to History.")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .transcriptionDeleted)) { notification in
+            // Expiry of an older item doesn't change the latest-item query.
+            guard notification.object is TranscriptionAutoCleanupService else { return }
+            selectedTranscriptions.removeAll()
+            deletionFailed = false
+            selectedAllPages = false
+            expandedId = nil
+            panelTranscriptionId = nil
+            isPanelPresented = false
+            showDeleteConfirmation = false
+            confirmingTextOnly = false
+            resetPagination()
+            Task { await loadInitialContent() }
+        }
+        #endif
         .onChange(of: searchText) { _, _ in
+            #if SILOQUY_REDESIGN
+            // Hidden search results must not remain in a later delete or export.
+            selectedTranscriptions.removeAll()
+            confirmingTextOnly = false
+            deletionFailed = false
+            selectedAllPages = false
+            expandedId = nil
+            panelTranscriptionId = nil
+            isPanelPresented = false
+            panelMode = .info
+            #endif
             Task {
-                await resetPagination()
+                resetPagination()
                 await loadInitialContent()
             }
         }
@@ -140,7 +201,7 @@ struct InlineHistoryView: View {
             guard isViewCurrentlyVisible else { return }
             if newId != oldId {
                 Task {
-                    await resetPagination()
+                    resetPagination()
                     await loadInitialContent()
                 }
             }
@@ -155,7 +216,12 @@ struct InlineHistoryView: View {
                 Image(systemName: "magnifyingglass")
                     .foregroundColor(.secondary)
                     .font(.system(size: 12))
-                TextField("Search transcriptions...", text: $searchText)
+                #if SILOQUY_REDESIGN
+                let searchHint = "Search history"
+                #else
+                let searchHint = "Search transcriptions..."
+                #endif
+                TextField(searchHint, text: $searchText)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
             }
@@ -211,6 +277,10 @@ struct InlineHistoryView: View {
             if allSelected {
                 Button("Deselect All") {
                     selectedTranscriptions.removeAll()
+                    #if SILOQUY_REDESIGN
+                    deletionFailed = false
+                    selectedAllPages = false
+                    #endif
                 }
                 .font(.system(size: 12, weight: .medium))
                 .buttonStyle(.plain)
@@ -406,6 +476,11 @@ struct InlineHistoryView: View {
     // MARK: - Selection & Deletion
 
     private func toggleSelection(_ transcription: Transcription) {
+        #if SILOQUY_REDESIGN
+        guard cleanup.canSelect(transcription) else { return }
+        deletionFailed = false
+        selectedAllPages = false
+        #endif
         if selectedTranscriptions.contains(transcription) {
             selectedTranscriptions.remove(transcription)
         } else {
@@ -413,6 +488,21 @@ struct InlineHistoryView: View {
         }
     }
 
+    #if SILOQUY_REDESIGN
+    private func deleteSelectedTranscriptions(textOnly: Bool = false) {
+        let selection = selectedTranscriptions.filter(cleanup.canSelect)
+        let failed = cleanup.deleteSelected(Array(selection), textOnly: textOnly)
+        // Don't read properties of objects SwiftData has just invalidated.
+        selectedTranscriptions = selection.filter { $0.modelContext != nil && !$0.isDeleted && failed.contains($0.id) }
+        deletionFailed = !failed.isEmpty
+        selectedAllPages = false
+        expandedId = nil
+        panelTranscriptionId = nil
+        isPanelPresented = false
+        resetPagination()
+        Task { await loadInitialContent() }
+    }
+    #else
     private func performDeletion(for transcription: Transcription) {
         if let urlString = transcription.audioFileURL,
            let url = URL(string: urlString),
@@ -453,6 +543,7 @@ struct InlineHistoryView: View {
             }
         }
     }
+    #endif
 
     private func selectAllTranscriptions() async {
         do {
@@ -465,8 +556,16 @@ struct InlineHistoryView: View {
                 }
             }
 
+            #if !SILOQUY_REDESIGN
             allDescriptor.propertiesToFetch = [\.id]
+            #endif
             let allTranscriptions = try modelContext.fetch(allDescriptor)
+            #if SILOQUY_REDESIGN
+            // The visible page may still be showing the previous search.
+            selectedTranscriptions = Set(allTranscriptions.filter(cleanup.canSelect))
+            selectedAllPages = true
+            deletionFailed = false
+            #else
             let visibleIds = Set(displayedTranscriptions.map { $0.id })
 
             await MainActor.run {
@@ -478,6 +577,7 @@ struct InlineHistoryView: View {
                     }
                 }
             }
+            #endif
         } catch {
             print("Error selecting all transcriptions: \(error)")
         }
@@ -494,6 +594,9 @@ private struct HistoryCardRow: View {
     let onToggleCheck: () -> Void
     let onShowInfo: () -> Void
 
+    #if SILOQUY_REDESIGN
+    @ObservedObject private var cleanup = TranscriptionAutoCleanupService.shared
+    #else
     @State private var selectedTab: TranscriptionTab = .original
 
     private var displayText: String {
@@ -514,6 +617,8 @@ private struct HistoryCardRow: View {
         return false
     }
 
+    #endif
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
@@ -523,30 +628,25 @@ private struct HistoryCardRow: View {
                 ))
                 .toggleStyle(CircularCheckboxStyle())
                 .labelsHidden()
+                #if SILOQUY_REDESIGN
+                .accessibilityLabel(isChecked ? "Deselect transcription" : "Select transcription")
+                .accessibilityValue(transcription.timestamp.formatted(date: .abbreviated, time: .shortened))
+                .disabled(!cleanup.canSelect(transcription))
+                .help(cleanup.canSelect(transcription) ? "Select to export or delete" : "Wait for processing to finish")
+                #endif
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(transcription.timestamp, format: .dateTime.month(.abbreviated).day().hour().minute())
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.secondary)
-
-                    if !isExpanded {
-                        Text(transcription.enhancedText ?? transcription.text)
-                            .font(.system(size: 13))
-                            .lineLimit(2)
-                            .foregroundColor(.primary)
-                    }
-                }
-
-                Spacer()
-
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundColor(.secondary)
-                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .animation(.easeInOut(duration: 0.2), value: isExpanded)
+                #if SILOQUY_REDESIGN
+                Button(action: onToggleExpand) { summary }
+                    .buttonStyle(.plain)
+                    .help(isExpanded ? "Hide transcript" : "Reveal transcript")
+                #else
+                summary
+                #endif
             }
+            #if !SILOQUY_REDESIGN
             .contentShape(Rectangle())
             .onTapGesture { onToggleExpand() }
+            #endif
 
             if isExpanded {
                 expandedContent
@@ -555,9 +655,43 @@ private struct HistoryCardRow: View {
         }
     }
 
+    private var summary: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(transcription.timestamp, format: .dateTime.month(.abbreviated).day().hour().minute())
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.secondary)
+
+                if !isExpanded {
+                    #if SILOQUY_REDESIGN
+                    let preview = transcription.historyText ?? transcription.historyLabel
+                    #else
+                    let preview = transcription.enhancedText ?? transcription.text
+                    #endif
+                    Text(verbatim: preview)
+                        .font(.system(size: 13))
+                        .lineLimit(2)
+                        .foregroundColor(.primary)
+                }
+            }
+
+            Spacer()
+
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.semibold))
+                .foregroundColor(.secondary)
+                .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                .animation(.easeInOut(duration: 0.2), value: isExpanded)
+        }
+        .contentShape(Rectangle())
+    }
+
     // MARK: - Expanded Content
 
     private var expandedContent: some View {
+        #if SILOQUY_REDESIGN
+        DevHistoryDetail(transcription: transcription, onInfoTap: onShowInfo)
+        #else
         VStack(alignment: .leading, spacing: 8) {
             // Tabs
             if transcription.enhancedText != nil {
@@ -614,7 +748,6 @@ private struct HistoryCardRow: View {
                 }
             }
         }
+        #endif
     }
-
 }
-

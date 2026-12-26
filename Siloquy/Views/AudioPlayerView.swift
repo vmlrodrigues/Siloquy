@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 import AVFoundation
 
 extension TimeInterval {
@@ -427,6 +428,7 @@ struct AudioPlayerView: View {
                     .buttonStyle(.plain)
                     .help("Playback speed")
 
+                    #if !SILOQUY_REDESIGN
                     CircleIconButton(
                         icon: enhancementService.activePrompt?.icon ?? "sparkles",
                         action: { showPromptPopover.toggle() }
@@ -438,6 +440,7 @@ struct AudioPlayerView: View {
                             .environmentObject(enhancementService)
                     }
 
+                    #endif
                     CircleIconButton(
                         icon: playerManager.isPlaying ? "pause.fill" : "play.fill",
                         action: { playerManager.isPlaying ? playerManager.pause() : playerManager.play() }
@@ -448,6 +451,9 @@ struct AudioPlayerView: View {
                             isHovering = hovering
                         }
                     }
+                    #if SILOQUY_REDESIGN
+                    .accessibilityLabel(playerManager.isPlaying ? "Pause recording" : "Play recording")
+                    #endif
 
                     AsyncCircleButton(
                         defaultIcon: "arrow.clockwise",
@@ -456,8 +462,14 @@ struct AudioPlayerView: View {
                         action: retranscribeAudio
                     )
                     .disabled(isOperationInProgress)
+                    #if SILOQUY_REDESIGN
+                    .accessibilityLabel("Transcribe recording again")
+                    .help("Create a new transcript using the original language and output when available")
+                    #else
                     .help("Retranscribe this audio")
+                    #endif
 
+                    #if !SILOQUY_REDESIGN
                     if transcription != nil {
                         AsyncCircleButton(
                             defaultIcon: "wand.and.stars",
@@ -470,6 +482,7 @@ struct AudioPlayerView: View {
                         .help("Re-enhance with selected prompt")
                     }
 
+                    #endif
                     if let onInfoTap {
                         CircleIconButton(icon: "info.circle", action: onInfoTap)
                             .help("View details")
@@ -525,6 +538,7 @@ struct AudioPlayerView: View {
         }
     }
 
+    #if !SILOQUY_REDESIGN
     private func reEnhanceOnly() {
         guard let transcription = transcription else { return }
 
@@ -544,8 +558,6 @@ struct AudioPlayerView: View {
                     transcription.aiEnhancementModelName = enhancementService.getAIService()?.currentModel
                     transcription.promptName = promptName
                     transcription.enhancementDuration = enhancementDuration
-                    transcription.aiRequestSystemMessage = enhancementService.lastSystemMessageSent
-                    transcription.aiRequestUserMessage = enhancementService.lastUserMessageSent
                     try? modelContext.save()
 
                     isReEnhancing = false
@@ -560,18 +572,31 @@ struct AudioPlayerView: View {
         }
     }
 
+    #endif
+
     private func retranscribeAudio() {
+        #if SILOQUY_REDESIGN
+        guard let transcription else { return }
+        #else
         guard let currentTranscriptionModel = engine.transcriptionModelManager.currentTranscriptionModel else {
-            showTemporaryBanner(.retranscribeError("No transcription model selected"))
+            showTemporaryBanner(.retranscribeError(LastTranscriptionService.missingLanguageMessage))
             return
         }
+        #endif
 
         isRetranscribing = true
         bannerState = nil
 
         Task {
             do {
+                #if SILOQUY_REDESIGN
+                guard try await transcriptionService.retry(transcription, copy: false) != nil else {
+                    isRetranscribing = false
+                    return
+                }
+                #else
                 let _ = try await transcriptionService.retranscribeAudio(from: url, using: currentTranscriptionModel)
+                #endif
                 await MainActor.run {
                     isRetranscribing = false
                     showTemporaryBanner(.retranscribeSuccess)

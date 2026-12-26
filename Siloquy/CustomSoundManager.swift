@@ -115,7 +115,7 @@ class CustomSoundManager: ObservableObject {
         guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             return nil
         }
-        return appSupport.appendingPathComponent("Siloquy/CustomSounds")
+        return appSupport.appendingPathComponent(AppContainer.assetDirectory).appendingPathComponent("CustomSounds")
     }
 
     private func createCustomSoundsDirectoryIfNeeded() {

@@ -1,9 +1,13 @@
 import SwiftUI
+import SwiftData
 
 /// Reusable component that displays transcription Details and AI Request sections.
 /// Used in both the inline history sliding panel and the separate history window's metadata view.
 struct TranscriptionInfoPanel: View {
     let transcription: Transcription
+    @Environment(\.modelContext) private var modelContext
+    @State private var confirmRemoval = false
+    @State private var removalFailed = false
 
     var body: some View {
         Form {
@@ -12,6 +16,15 @@ struct TranscriptionInfoPanel: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .alert("Remove this saved request?", isPresented: $confirmRemoval) {
+            Button("Remove", role: .destructive, action: removeRequest)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This deletes the old prompt and its copy of your input. The transcription, enhanced text and recording will stay in history.")
+        }
+        .alert("Couldn’t remove the saved request", isPresented: $removalFailed) {
+            Button("OK", role: .cancel) {}
+        }
     }
 
     // MARK: - Details Section
@@ -69,17 +82,6 @@ struct TranscriptionInfoPanel: View {
                     value: promptName
                 )
             }
-
-            if let powerModeValue = powerModeDisplay(
-                name: transcription.powerModeName,
-                emoji: transcription.powerModeEmoji
-            ) {
-                metadataRow(
-                    icon: "bolt.fill",
-                    label: "Power Mode",
-                    value: powerModeValue
-                )
-            }
         } header: {
             Text("Details")
         }
@@ -91,38 +93,34 @@ struct TranscriptionInfoPanel: View {
     private var aiRequestSection: some View {
         if transcription.aiRequestSystemMessage != nil || transcription.aiRequestUserMessage != nil {
             Section {
-                if let systemMsg = transcription.aiRequestSystemMessage, !systemMsg.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("System Prompt")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(.secondary)
-                        Text(systemMsg)
-                            .font(.system(size: 11, weight: .regular, design: .monospaced))
-                            .lineSpacing(2)
-                            .textSelection(.enabled)
-                            .foregroundColor(.primary)
-                    }
-                }
-
-                if let userMsg = transcription.aiRequestUserMessage, !userMsg.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("User Message")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(.secondary)
-                        Text(userMsg)
-                            .font(.system(size: 11, weight: .regular, design: .monospaced))
-                            .lineSpacing(2)
-                            .textSelection(.enabled)
-                            .foregroundColor(.primary)
-                    }
-                }
-            } header: {
-                HStack {
-                    Text("AI Request")
-                    Spacer()
+                DisclosureGroup("View saved request") {
+                    Text(verbatim: fullRequestText)
+                        .font(.system(size: 11, design: .monospaced))
+                        .lineSpacing(2)
+                        .textSelection(.enabled)
                     CopyIconButton(textToCopy: fullRequestText)
                 }
+                Button("Remove saved request…", role: .destructive) {
+                    confirmRemoval = true
+                }
+            } header: {
+                Text("Legacy AI request")
+            } footer: {
+                Text("An earlier version saved this request. It may include text from other apps.")
             }
+        }
+    }
+
+    private func removeRequest() {
+        let systemMessage = transcription.aiRequestSystemMessage
+        let userMessage = transcription.aiRequestUserMessage
+        transcription.removeSavedRequest()
+        do {
+            try modelContext.save()
+        } catch {
+            transcription.aiRequestSystemMessage = systemMessage
+            transcription.aiRequestUserMessage = userMessage
+            removalFailed = true
         }
     }
 
@@ -156,21 +154,6 @@ struct TranscriptionInfoPanel: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundColor(.primary)
                 .lineLimit(1)
-        }
-    }
-
-    private func powerModeDisplay(name: String?, emoji: String?) -> String? {
-        guard name != nil || emoji != nil else { return nil }
-
-        switch (emoji?.trimmingCharacters(in: .whitespacesAndNewlines), name?.trimmingCharacters(in: .whitespacesAndNewlines)) {
-        case let (.some(emojiValue), .some(nameValue)) where !emojiValue.isEmpty && !nameValue.isEmpty:
-            return "\(emojiValue) \(nameValue)"
-        case let (.some(emojiValue), _) where !emojiValue.isEmpty:
-            return emojiValue
-        case let (_, .some(nameValue)) where !nameValue.isEmpty:
-            return nameValue
-        default:
-            return nil
         }
     }
 }

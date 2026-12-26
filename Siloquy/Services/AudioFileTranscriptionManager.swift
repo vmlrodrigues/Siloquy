@@ -13,6 +13,49 @@ class AudioTranscriptionManager: ObservableObject {
     @Published var queue: [AudioFileQueueItem] = []
     @Published var isProcessingQueue = false
     @Published var lastCompletedItemId: UUID?
+    #if SILOQUY_REDESIGN
+    @Published var fileOutput: FileOutput?
+    @Published private(set) var isStopping = false
+    @Published private(set) var isRetrying = false
+    var isProcessingAudio: Bool { isProcessingQueue || isRetrying }
+
+    func beginRetry() throws {
+        guard !DictationLanguageManager.shared.isPreparingOffline else {
+            throw EnhancementError.customError("Wait for offline setup to finish before retrying.")
+        }
+        guard !isProcessingAudio, !DictationLanguageManager.shared.recorderBusy else {
+            throw EnhancementError.customError("Finish the current recording or file before retrying.")
+        }
+        isRetrying = true
+    }
+
+    func endRetry() {
+        isRetrying = false
+        DictationLanguageManager.shared.refreshSpeechModels()
+    }
+
+    var hasTemporaryResults: Bool { queue.contains(where: \.isTemporary) }
+
+    /// Update snapshots on a successful History edit or undo. Temporary file
+    /// results have no history ID and are never linked to another transcript.
+    func refreshHistory(_ transcript: Transcription) {
+        for item in queue where item.transcription?.historyID == transcript.id {
+            item.transcription = .init(transcript, saved: true)
+        }
+    }
+
+    func forgetHistory(_ ids: Set<UUID>) {
+        guard !queue.isEmpty else { return }
+        queue.removeAll { item in
+            guard let id = item.transcription?.historyID else { return false }
+            return ids.contains(id)
+        }
+        if let lastCompletedItemId, !queue.contains(where: { $0.id == lastCompletedItemId }) {
+            self.lastCompletedItemId = nil
+        }
+        if queue.isEmpty { fileOutput = nil }
+    }
+    #endif
 
     // MARK: - Private
 
@@ -21,7 +64,7 @@ class AudioTranscriptionManager: ObservableObject {
     private let audioProcessor = AudioProcessor()
     private let logger = Logger(subsystem: "com.victorrodrigues.siloquy", category: "AudioTranscriptionManager")
 
-    private init() {}
+    init() {}
 
     // MARK: - Queue Management
 
@@ -51,6 +94,9 @@ class AudioTranscriptionManager: ObservableObject {
         guard case .pending = item.status else { return }
 
         queue.remove(at: index)
+        #if SILOQUY_REDESIGN
+        if queue.isEmpty { fileOutput = nil }
+        #endif
     }
 
     /// Clear all items from the queue, cancelling any in-progress work.
@@ -58,6 +104,9 @@ class AudioTranscriptionManager: ObservableObject {
         cancelProcessing()
         queue.removeAll()
         lastCompletedItemId = nil
+        #if SILOQUY_REDESIGN
+        fileOutput = nil
+        #endif
     }
 
     /// Retry a failed item by resetting it to pending and re-enqueuing.
@@ -71,6 +120,33 @@ class AudioTranscriptionManager: ObservableObject {
     /// Start processing pending items in the queue sequentially.
     func startProcessing(modelContext: ModelContext, engine: VoiceInkEngine) {
         guard !isProcessingQueue else { return }
+        #if SILOQUY_REDESIGN
+        guard engine.recordingState == .idle, !isRetrying else {
+            NotificationManager.shared.showNotification(title: "Finish the current recording or retry before transcribing files.", type: .warning)
+            return
+        }
+        let languages = DictationLanguageManager.shared
+        guard !languages.isPreparingOffline else {
+            NotificationManager.shared.showNotification(title: "Wait for offline setup to finish before transcribing.", type: .warning)
+            return
+        }
+        let source = languages.current
+        let options = fileOutput ?? FileOutput(service: engine.enhancementService)
+        let action = options.action(from: engine.enhancementService?.allPrompts ?? [])
+        if options.enhance && action == nil {
+            NotificationManager.shared.showNotification(title: "That file output is unavailable. Choose another output.", type: .warning)
+            return
+        }
+        if options.enhance && engine.enhancementService?.getAIService()?.gemmaService.needsSetup != false {
+            NotificationManager.shared.showNotification(
+                title: "Choose Original or set up the selected output in Settings → Writing tools.", type: .warning
+            )
+            return
+        }
+        fileOutput = options
+        #else
+        let action: CustomPrompt? = nil
+        #endif
         isProcessingQueue = true
         processingGeneration &+= 1
         let generation = processingGeneration
@@ -80,16 +156,46 @@ class AudioTranscriptionManager: ObservableObject {
 
             while let item = self.nextPendingItem() {
                 guard !Task.isCancelled else { break }
-                await self.processItem(item, modelContext: modelContext, engine: engine)
+                #if SILOQUY_REDESIGN
+                // A long queue can outlive a system-managed Apple asset.
+                // Pin each file's verified model and code without switching Home.
+                await languages.refreshSpeechModels(for: source)
+                guard !Task.isCancelled else { break }
+                guard self.nextPendingItem()?.id == item.id else { continue }
+                let state = languages.state(of: source)
+                guard state.isReady, let selected = state.selected, let code = source.languageCode(for: selected) else {
+                    NotificationManager.shared.showNotification(title: "Set up \(source.nativeName) in Languages.", type: .warning)
+                    break
+                }
+                await SpeechRequest.$languageCode.withValue(code) {
+                    await self.processItem(item, modelContext: modelContext, engine: engine, action: action, model: selected)
+                }
+                #else
+                await self.processItem(item, modelContext: modelContext, engine: engine, action: action,
+                                       model: engine.transcriptionModelManager.currentTranscriptionModel)
+                #endif
             }
 
             if self.processingGeneration == generation {
+                #if SILOQUY_REDESIGN
+                self.isStopping = false
+                self.processingTask = nil
+                #endif
                 self.isProcessingQueue = false
+                #if SILOQUY_REDESIGN
+                languages.refreshSpeechModels()
+                #endif
             }
         }
     }
 
     func cancelProcessing() {
+        #if SILOQUY_REDESIGN
+        // Keep the queue busy until the in-flight transcriber has actually stopped.
+        guard isProcessingQueue else { return }
+        isStopping = true
+        processingTask?.cancel()
+        #else
         processingTask?.cancel()
         processingTask = nil
         isProcessingQueue = false
@@ -100,6 +206,7 @@ class AudioTranscriptionManager: ObservableObject {
                 item.status = .pending
             }
         }
+        #endif
     }
 
     var hasPendingItems: Bool {
@@ -112,7 +219,13 @@ class AudioTranscriptionManager: ObservableObject {
         queue.first { if case .pending = $0.status { return true }; return false }
     }
 
-    private func processItem(_ item: AudioFileQueueItem, modelContext: ModelContext, engine: VoiceInkEngine) async {
+    private func processItem(_ item: AudioFileQueueItem, modelContext: ModelContext, engine: VoiceInkEngine,
+                             action: CustomPrompt?, model: (any TranscriptionModel)?) async {
+        #if SILOQUY_REDESIGN
+        let sourceLanguage = DictationLanguageManager.shared.current
+        #else
+        let sourceLanguage: DictationLanguage? = nil
+        #endif
         let serviceRegistry = TranscriptionServiceRegistry(
             modelProvider: engine.whisperModelManager,
             modelsDirectory: engine.whisperModelManager.modelsDirectory,
@@ -120,7 +233,7 @@ class AudioTranscriptionManager: ObservableObject {
         )
 
         do {
-            guard let currentModel = engine.transcriptionModelManager.currentTranscriptionModel else {
+            guard let currentModel = model else {
                 throw TranscriptionError.noModelSelected
             }
 
@@ -140,6 +253,14 @@ class AudioTranscriptionManager: ObservableObject {
             let audioAsset = AVURLAsset(url: item.url)
             let duration = CMTimeGetSeconds(try await audioAsset.load(.duration))
 
+            #if SILOQUY_REDESIGN
+            let policy = DevRetentionPolicy.current
+            let permanentURL = try TranscriptionAutoCleanupService.shared.recordingURL(for: policy, isImport: true)
+            var keepRecording = false
+            defer {
+                if !keepRecording { TranscriptionAutoCleanupService.shared.discardRecording(at: permanentURL) }
+            }
+            #else
             let recordingsDirectory = AppContainer.supportDirectory
                 .appendingPathComponent("Recordings")
 
@@ -147,6 +268,7 @@ class AudioTranscriptionManager: ObservableObject {
             let permanentURL = recordingsDirectory.appendingPathComponent(fileName)
 
             try FileManager.default.createDirectory(at: recordingsDirectory, withIntermediateDirectories: true)
+            #endif
             try audioProcessor.saveSamplesAsWav(samples: samples, to: permanentURL)
             try Task.checkCancellation()
 
@@ -155,13 +277,8 @@ class AudioTranscriptionManager: ObservableObject {
             let transcriptionStart = Date()
             let result = try await serviceRegistry.transcribeWithLanguage(audioURL: permanentURL, model: currentModel)
             let transcriptionDuration = Date().timeIntervalSince(transcriptionStart)
-            var text = TranscriptionOutputFilter.filter(result.text)
+            var text = TranscriptionOutputFilter.filter(result.text, languageCode: result.languageCode)
             text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-
-            let powerModeManager = PowerModeManager.shared
-            let activePowerModeConfig = powerModeManager.currentActiveConfiguration
-            let powerModeName = (activePowerModeConfig?.isEnabled == true) ? activePowerModeConfig?.name : nil
-            let powerModeEmoji = (activePowerModeConfig?.isEnabled == true) ? activePowerModeConfig?.emoji : nil
 
             if UserDefaults.standard.bool(forKey: "IsTextFormattingEnabled") {
                 text = WhisperTextFormatter.format(text)
@@ -174,13 +291,25 @@ class AudioTranscriptionManager: ObservableObject {
             // Handle enhancement if enabled
             var transcription: Transcription
 
+            #if SILOQUY_REDESIGN
+            guard !cleanedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw EnhancementError.customError("No speech detected.")
+            }
+            let shouldEnhance = action != nil
+            if action?.isTranslation == true && engine.enhancementService?.isConfigured != true {
+                throw EnhancementError.notConfigured
+            }
+            #else
+            let shouldEnhance = engine.enhancementService?.isEnhancementEnabled == true
+            #endif
             if let enhancementService = engine.enhancementService,
-               enhancementService.isEnhancementEnabled,
+               shouldEnhance,
                enhancementService.isConfigured {
                 item.status = .processing(phase: .enhancing)
                 do {
                     let (enhancedText, enhancementDuration, promptName) = try await enhancementService.enhance(
-                        text, transcriptionLanguageCode: result.languageCode
+                        text, transcriptionLanguageCode: result.languageCode, prompt: action,
+                        sourceLanguage: sourceLanguage
                     )
                     transcription = Transcription(
                         text: cleanedText,
@@ -191,24 +320,27 @@ class AudioTranscriptionManager: ObservableObject {
                         aiEnhancementModelName: enhancementService.getAIService()?.currentModel,
                         promptName: promptName,
                         transcriptionDuration: transcriptionDuration,
-                        enhancementDuration: enhancementDuration,
-                        aiRequestSystemMessage: enhancementService.lastSystemMessageSent,
-                        aiRequestUserMessage: enhancementService.lastUserMessageSent,
-                        powerModeName: powerModeName,
-                        powerModeEmoji: powerModeEmoji
+                        enhancementDuration: enhancementDuration
                     )
                 } catch {
+                    try Task.checkCancellation()
+                    #if SILOQUY_REDESIGN
+                    if action?.isTranslation == true {
+                        throw EnhancementError.customError("Translation failed. Retry or choose Original.")
+                    }
+                    let fallback: String? = nil
+                    #else
+                    let fallback: String? = "Enhancement failed: \(error.localizedDescription)"
+                    #endif
                     logger.error("Enhancement failed: \(error.localizedDescription, privacy: .public)")
                     transcription = Transcription(
                         text: cleanedText,
                         duration: duration,
-                        enhancedText: "Enhancement failed: \(error.localizedDescription)",
+                        enhancedText: fallback,
                         audioFileURL: permanentURL.absoluteString,
                         transcriptionModelName: currentModel.displayName,
                         promptName: nil,
-                        transcriptionDuration: transcriptionDuration,
-                        powerModeName: powerModeName,
-                        powerModeEmoji: powerModeEmoji
+                        transcriptionDuration: transcriptionDuration
                     )
                 }
             } else {
@@ -218,23 +350,32 @@ class AudioTranscriptionManager: ObservableObject {
                     audioFileURL: permanentURL.absoluteString,
                     transcriptionModelName: currentModel.displayName,
                     promptName: nil,
-                    transcriptionDuration: transcriptionDuration,
-                    powerModeName: powerModeName,
-                    powerModeEmoji: powerModeEmoji
+                    transcriptionDuration: transcriptionDuration
                 )
             }
 
+            try Task.checkCancellation()
+            #if SILOQUY_REDESIGN
+            transcription.dictationLanguageID = sourceLanguage.id
+            transcription.recordOutput(action)
+            item.transcription = try Self.finishFile(transcription, policy: policy, in: modelContext,
+                                                     refinementRequested: shouldEnhance && action?.isTranslation != true) { message in
+                NotificationManager.shared.showNotification(title: message, type: .warning, duration: 5)
+            }
+            keepRecording = !item.isTemporary
+            #else
             modelContext.insert(transcription)
             try modelContext.save()
             NotificationCenter.default.post(name: .transcriptionCreated, object: transcription)
             NotificationCenter.default.post(name: .transcriptionCompleted, object: transcription)
 
             item.transcription = transcription
+            #endif
             item.status = .completed
             lastCompletedItemId = item.id
 
         } catch {
-            if Task.isCancelled || error is CancellationError {
+            if Task.isCancelled {
                 item.status = .pending
             } else {
                 logger.error("Transcription error: \(error.localizedDescription, privacy: .public)")
@@ -244,6 +385,33 @@ class AudioTranscriptionManager: ObservableObject {
 
         await serviceRegistry.cleanup()
     }
+
+    #if SILOQUY_REDESIGN
+    /// Immediate deletion means the file result belongs only to the open list.
+    /// Don't persist it briefly or leave the working copy of the audio behind.
+    static func finishFile(_ transcript: Transcription, policy: DevRetentionPolicy, in context: ModelContext,
+                           refinementRequested: Bool = false,
+                           warn: (String) -> Void = { _ in }) throws -> AudioFileQueueItem.Result {
+        transcript.transcriptionStatus = TranscriptionStatus.completed.rawValue
+        let fallback = refinementRequested && transcript.historyEnhancedText == nil
+        if case .history(let minutes) = policy, minutes <= 0 {
+            if fallback { warn("Couldn’t refine this file. Copy the original before clearing the list.") }
+            return .init(transcript, saved: false)
+        }
+        context.insert(transcript)
+        do {
+            try context.save()
+        } catch {
+            context.delete(transcript)
+            throw error
+        }
+        let result = AudioFileQueueItem.Result(transcript, saved: true)
+        if fallback { warn("Couldn’t refine this file. Saved the original transcript to History.") }
+        NotificationCenter.default.post(name: .transcriptionCreated, object: transcript)
+        NotificationCenter.default.post(name: .transcriptionCompleted, object: transcript)
+        return result
+    }
+    #endif
 }
 
 enum TranscriptionError: Error, LocalizedError {
@@ -253,9 +421,37 @@ enum TranscriptionError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noModelSelected:
+            #if SILOQUY_REDESIGN
+            return "Finish setting up your dictation language in Languages."
+            #else
             return "No transcription model selected"
+            #endif
         case .transcriptionCancelled:
             return "Transcription was cancelled"
         }
     }
 }
+
+
+#if SILOQUY_REDESIGN
+/// A file queue owns its output settings independently of the live recorder.
+struct FileOutput: Equatable {
+    var enhance: Bool
+    var promptID: UUID?
+
+    init(enhance: Bool, promptID: UUID?) {
+        self.enhance = enhance
+        self.promptID = promptID
+    }
+
+    @MainActor init(service: AIEnhancementService?) {
+        let output = service?.output(for: .idle)
+        self.init(enhance: output != nil, promptID: output?.id)
+    }
+
+    func action(from prompts: [CustomPrompt]) -> CustomPrompt? {
+        guard enhance else { return nil }
+        return prompts.first { $0.id == promptID && PredefinedPrompts.isBuiltIn($0) }
+    }
+}
+#endif

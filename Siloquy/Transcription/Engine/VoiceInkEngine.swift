@@ -11,13 +11,18 @@ class VoiceInkEngine: NSObject, ObservableObject {
     @Published var shouldCancelRecording = false
     var partialTranscript: String = ""
     var currentSession: TranscriptionSession?
-    private var activeRecordingStartID: UUID?
+    private(set) var activeRecordingStartID: UUID?
     private var activePipelineTranscriptionID: UUID?
     private var canceledPipelineTranscriptionIDs = Set<UUID>()
 
-    let recorder = Recorder()
+    let recorder: Recorder
     var recordedFile: URL? = nil
+    #if SILOQUY_REDESIGN
+    private let recordingCleanup: TranscriptionAutoCleanupService
+    private var pendingOutputToggle: UUID?
+    #else
     let recordingsDirectory: URL
+    #endif
 
     // Injected managers
     let whisperModelManager: WhisperModelManager
@@ -27,7 +32,7 @@ class VoiceInkEngine: NSObject, ObservableObject {
     let modelContext: ModelContext
     internal let serviceRegistry: TranscriptionServiceRegistry
     let enhancementService: AIEnhancementService?
-    private let pipeline: TranscriptionPipeline
+    let pipeline: TranscriptionPipeline
 
     let logger = Logger(subsystem: "com.victorrodrigues.siloquy", category: "VoiceInkEngine")
 
@@ -35,15 +40,23 @@ class VoiceInkEngine: NSObject, ObservableObject {
         modelContext: ModelContext,
         whisperModelManager: WhisperModelManager,
         transcriptionModelManager: TranscriptionModelManager,
-        enhancementService: AIEnhancementService? = nil
+        enhancementService: AIEnhancementService? = nil,
+        recorder: Recorder? = nil,
+        recordingCleanup: TranscriptionAutoCleanupService? = nil
     ) {
+        self.recorder = recorder ?? Recorder()
         self.modelContext = modelContext
         self.whisperModelManager = whisperModelManager
         self.transcriptionModelManager = transcriptionModelManager
         self.enhancementService = enhancementService
 
+        #if SILOQUY_REDESIGN
+        // The retention service creates the appropriate directory for each take.
+        self.recordingCleanup = recordingCleanup ?? .shared
+        #else
         let appSupportDirectory = AppContainer.supportDirectory
         self.recordingsDirectory = appSupportDirectory.appendingPathComponent("Recordings")
+        #endif
 
         self.serviceRegistry = TranscriptionServiceRegistry(
             modelProvider: whisperModelManager,
@@ -58,14 +71,13 @@ class VoiceInkEngine: NSObject, ObservableObject {
 
         super.init()
 
-        if let enhancementService {
-            PowerModeSessionManager.shared.configure(engine: self, enhancementService: enhancementService)
-        }
-
         setupNotifications()
+        #if !SILOQUY_REDESIGN
         createRecordingsDirectoryIfNeeded()
+        #endif
     }
 
+    #if !SILOQUY_REDESIGN
     private func createRecordingsDirectoryIfNeeded() {
         do {
             try FileManager.default.createDirectory(at: recordingsDirectory, withIntermediateDirectories: true, attributes: nil)
@@ -73,6 +85,7 @@ class VoiceInkEngine: NSObject, ObservableObject {
             logger.error("❌ Error creating recordings directory: \(error.localizedDescription, privacy: .public)")
         }
     }
+    #endif
 
     func getEnhancementService() -> AIEnhancementService? {
         return enhancementService
@@ -80,7 +93,40 @@ class VoiceInkEngine: NSObject, ObservableObject {
 
     // MARK: - Toggle Record
 
-    func toggleRecord(powerModeId: UUID? = nil) async {
+    #if SILOQUY_REDESIGN
+    // Apple Speech may begin checking its locale before the recorder opens.
+    // A gesture during that check belongs to the same upcoming take.
+    func beginLocaleCheck() -> UUID {
+        let id = UUID()
+        activeRecordingStartID = id
+        pendingOutputToggle = nil
+        recordingState = .starting
+        return id
+    }
+
+    func endLocaleCheck(_ id: UUID) {
+        guard activeRecordingStartID == id else { return }
+        activeRecordingStartID = nil
+        pendingOutputToggle = nil
+        recordingState = .idle
+    }
+
+    /// An output modifier can be tapped while the input device is opening.
+    /// Wait for the per-take default and a successful start before applying it.
+    func toggleRecordingOutput(for startID: UUID) {
+        guard activeRecordingStartID == startID else { return }
+        switch recordingState {
+        case .starting:
+            pendingOutputToggle = pendingOutputToggle == startID ? nil : startID
+        case .recording:
+            enhancementService?.isEnhancementEnabled.toggle()
+        default:
+            break
+        }
+    }
+    #endif
+
+    func toggleRecord(afterLocaleCheck check: UUID? = nil) async {
         logger.notice("toggleRecord called – state=\(String(describing: self.recordingState), privacy: .public)")
 
         if recordingState == .starting {
@@ -93,6 +139,10 @@ class VoiceInkEngine: NSObject, ObservableObject {
             activeRecordingStartID = nil
             partialTranscript = ""
             recordingState = .transcribing
+            #if SILOQUY_REDESIGN
+            // #109. This stop owns the file until the device has closed it.
+            let recordedFile = self.recordedFile
+            #endif
             await recorder.stopRecording()
 
             if let recordedFile {
@@ -103,24 +153,51 @@ class VoiceInkEngine: NSObject, ObservableObject {
                         duration: 0,
                         transcriptionStatus: .pending
                     )
+                    #if SILOQUY_REDESIGN
+                    if recordingCleanup.shouldDiscardRecording(at: recordedFile) {
+                        // The pipeline can count the session without saving
+                        // the pending record or the eventual text to History.
+                        await runPipeline(on: transcription, audioURL: recordedFile, discardAudio: true)
+                        return
+                    }
+                    #endif
                     modelContext.insert(transcription)
                     try? modelContext.save()
                     NotificationCenter.default.post(name: .transcriptionCreated, object: transcription)
 
                     await runPipeline(on: transcription, audioURL: recordedFile)
                 } else {
+                    #if SILOQUY_REDESIGN
+                    await finishStoppedCancellation(file: recordedFile)
+                    #else
                     await finishActiveRecorderCancellation()
+                    #endif
                 }
             } else {
                 cancelCurrentSession()
                 if !shouldCancelRecording {
                     logger.error("❌ No recorded file found after stopping recording")
                 }
+                #if SILOQUY_REDESIGN
+                await finishStoppedCancellation(file: nil)
+                #else
                 recordingState = .idle
                 await cleanupResources()
+                #endif
             }
         } else {
             logger.notice("toggleRecord: entering start-recording branch")
+            #if SILOQUY_REDESIGN
+            guard recordingState == .idle else { return }
+            guard !AudioTranscriptionManager.shared.isProcessingAudio else {
+                NotificationManager.shared.showNotification(title: "Finish transcribing files before dictating.", type: .warning)
+                return
+            }
+            guard !DictationLanguageManager.shared.isPreparingOffline else {
+                NotificationManager.shared.showNotification(title: "Wait for offline setup to finish before dictating.", type: .warning)
+                return
+            }
+            #endif
             guard transcriptionModelManager.currentTranscriptionModel != nil else {
                 NotificationManager.shared.showNotification(title: "No AI Model Selected", type: .error)
                 return
@@ -129,15 +206,31 @@ class VoiceInkEngine: NSObject, ObservableObject {
             shouldCancelRecording = false
             partialTranscript = ""
 
+            #if SILOQUY_REDESIGN
+            // Key-up can already be queued when the press reaches the main
+            // actor. Publish the start before yielding to the hardware task.
+            let startID = check ?? UUID()
+            activeRecordingStartID = startID
+            if pendingOutputToggle != startID { pendingOutputToggle = nil }
+            recordingState = .starting
+            #endif
             requestRecordPermission { [self] granted in
                 if granted {
                     Task { @MainActor [self] in
+                        #if SILOQUY_REDESIGN
+                        guard self.activeRecordingStartID == startID else { return }
+                        #else
                         let startID = UUID()
                         self.activeRecordingStartID = startID
+                        #endif
 
                         do {
+                            #if SILOQUY_REDESIGN
+                            let permanentURL = try self.recordingCleanup.recordingURL(for: self.recordingCleanup.policy)
+                            #else
                             let fileName = "\(UUID().uuidString).wav"
                             let permanentURL = self.recordingsDirectory.appendingPathComponent(fileName)
+                            #endif
                             self.recordedFile = permanentURL
 
                             let pendingChunks = OSAllocatedUnfairLock(initialState: [Data]())
@@ -145,7 +238,11 @@ class VoiceInkEngine: NSObject, ObservableObject {
                                 pendingChunks.withLock { $0.append(data) }
                             }
 
+                            #if SILOQUY_REDESIGN
+                            self.enhancementService?.applyPerDictationEnhancementDefault()
+                            #else
                             self.recordingState = .starting
+                            #endif
                             self.logger.notice("toggleRecord: state=starting, starting audio hardware")
                             self.recorder.scheduleSystemMute()
 
@@ -154,6 +251,14 @@ class VoiceInkEngine: NSObject, ObservableObject {
                             guard self.activeRecordingStartID == startID,
                                   self.recorderUIManager?.isMiniRecorderVisible ?? false,
                                   !self.shouldCancelRecording else {
+                                #if SILOQUY_REDESIGN
+                                // A normal cancellation already owns its file.
+                                // If only the panel vanished, cancel this start
+                                // through the same retention-aware path.
+                                if self.activeRecordingStartID == startID {
+                                    await self.cancelRecording()
+                                }
+                                #else
                                 let shouldKeepRecordingFile = self.shouldCancelRecording
                                 if self.activeRecordingStartID == startID {
                                     await self.recorder.stopRecording()
@@ -163,18 +268,23 @@ class VoiceInkEngine: NSObject, ObservableObject {
                                     self.recordingState = .idle
                                     self.activeRecordingStartID = nil
                                 }
+                                #endif
                                 return
                             }
 
+                            #if SILOQUY_REDESIGN
+                            if self.pendingOutputToggle == startID {
+                                self.pendingOutputToggle = nil
+                                self.enhancementService?.isEnhancementEnabled.toggle()
+                            }
+                            #endif
                             self.recordingState = .recording
                             self.logger.notice("toggleRecord: recording started successfully, state=recording")
 
-                            // Start each dictation un-enhanced when the user opted in. Runs before
-                            // Power Mode config and (later) trigger-word detection, so either can
-                            // still enable enhancement for this dictation.
+                            #if !SILOQUY_REDESIGN
+                            // A trigger word can still enable enhancement later in this dictation.
                             self.enhancementService?.applyPerDictationEnhancementDefault()
-
-                            await ActiveWindowService.shared.applyConfiguration(powerModeId: powerModeId)
+                            #endif
 
                             if self.recordingState == .recording,
                                let model = self.transcriptionModelManager.currentTranscriptionModel {
@@ -182,6 +292,9 @@ class VoiceInkEngine: NSObject, ObservableObject {
                                     for: model,
                                     onPartialTranscript: { [weak self] partial in
                                         Task { @MainActor in
+                                            #if SILOQUY_REDESIGN
+                                            guard self?.activeRecordingStartID == startID else { return }
+                                            #endif
                                             self?.partialTranscript = partial
                                         }
                                     }
@@ -189,6 +302,9 @@ class VoiceInkEngine: NSObject, ObservableObject {
                                 self.currentSession = session
                                 let realCallback = try await session.prepare(model: model)
 
+                                #if SILOQUY_REDESIGN
+                                guard self.activeRecordingStartID == startID else { return }
+                                #endif
                                 if let realCallback {
                                     self.recorder.onAudioChunk = realCallback
                                     let buffered = pendingChunks.withLock { chunks -> [Data] in
@@ -219,21 +335,24 @@ class VoiceInkEngine: NSObject, ObservableObject {
                                 } else if let fluidAudioModel = self.transcriptionModelManager.currentTranscriptionModel as? FluidAudioModel {
                                     try? await self.serviceRegistry.fluidAudioTranscriptionService.loadModel(for: fluidAudioModel)
                                 }
-
-                                if let enhancementService = self.enhancementService {
-                                    enhancementService.captureClipboardContext()
-                                    await enhancementService.captureScreenContext()
-                                }
                             }
 
                         } catch {
                             self.logger.error("❌ Failed to start recording: \(error.localizedDescription, privacy: .public)")
+                            #if SILOQUY_REDESIGN
+                            guard self.activeRecordingStartID == startID else { return }
+                            // Preparing the transcription session can fail
+                            // after audio capture has already started.
+                            await self.recorderUIManager?.cancelRecording()
+                            NotificationManager.shared.showNotification(title: "Recording failed to start", type: .error)
+                            #else
                             self.recordingState = .idle
                             self.recordedFile = nil
                             self.activeRecordingStartID = nil
                             NotificationManager.shared.showNotification(title: "Recording failed to start", type: .error)
                             self.logger.notice("toggleRecord: calling dismissMiniRecorder from error handler")
                             await self.recorderUIManager?.dismissMiniRecorder()
+                            #endif
                         }
                     }
                 } else {
@@ -249,11 +368,32 @@ class VoiceInkEngine: NSObject, ObservableObject {
 
     // MARK: - Pipeline Dispatch
 
-    private func runPipeline(on transcription: Transcription, audioURL: URL) async {
+    private func runPipeline(on transcription: Transcription, audioURL: URL, discardAudio: Bool = false) async {
+        #if SILOQUY_REDESIGN
+        var needsDiscard = discardAudio
+        func discardWorkingCopy() {
+            guard needsDiscard else { return }
+            needsDiscard = false
+            recordingCleanup.discardRecording(at: audioURL)
+        }
+        // All outcomes, including early cancellation and a missing model, must
+        // reach the retention service once the recorder has finished with them.
+        defer {
+            discardWorkingCopy()
+            NotificationCenter.default.post(name: .transcriptionCompleted, object: transcription)
+            if !discardAudio { recordingCleanup.finishedRecording(at: audioURL) }
+        }
+        #endif
         guard let model = transcriptionModelManager.currentTranscriptionModel else {
             transcription.text = "Transcription Failed: No model selected"
             transcription.transcriptionStatus = TranscriptionStatus.failed.rawValue
             try? modelContext.save()
+            #if SILOQUY_REDESIGN
+            await recorderUIManager?.dismissMiniRecorder()
+            pipeline.reportRecognitionFailure(transcription, "Set up your dictation language.")
+            cancelCurrentSession()
+            recordedFile = nil
+            #endif
             recordingState = .idle
             return
         }
@@ -281,53 +421,72 @@ class VoiceInkEngine: NSObject, ObservableObject {
                 self.cancelPipelineSession(transcriptionID: transcriptionID, session: session)
             },
             onDismiss: { [weak self] in
+                #if SILOQUY_REDESIGN
+                // A Copy or Discard alert can stay open indefinitely.
+                // Only the words should survive until the user decides.
+                discardWorkingCopy()
+                #endif
                 guard let self, self.activePipelineTranscriptionID == transcriptionID else { return }
                 await self.recorderUIManager?.dismissMiniRecorder()
             }
         )
 
-        let didFinishActivePipeline = activePipelineTranscriptionID == transcriptionID
-        if didFinishActivePipeline {
-            await finishRecorderSession()
-            await cleanupResources()
-            activePipelineTranscriptionID = nil
-            currentSession = nil
-            recordedFile = nil
-            shouldCancelRecording = false
-        }
-        canceledPipelineTranscriptionIDs.remove(transcriptionID)
-
-        if didFinishActivePipeline &&
-            (recordingState == .transcribing || recordingState == .enhancing || recordingState == .busy) {
+        defer { canceledPipelineTranscriptionIDs.remove(transcriptionID) }
+        guard activePipelineTranscriptionID == transcriptionID else { return }
+        await cleanupResources()
+        #if SILOQUY_REDESIGN
+        // Cancellation may have freed the recorder for a new take during cleanup.
+        guard activePipelineTranscriptionID == transcriptionID else { return }
+        #endif
+        activePipelineTranscriptionID = nil
+        currentSession = nil
+        recordedFile = nil
+        shouldCancelRecording = false
+        if recordingState == .transcribing || recordingState == .enhancing || recordingState == .busy {
             recordingState = .idle
         }
     }
 
     // MARK: - Cancellation
 
-    func cancelRecording() async {
+    func cancelRecording(_ reason: RecordingCancellation = .standard) async {
         logger.notice("cancelRecording called – state=\(String(describing: self.recordingState), privacy: .public)")
 
-        let shouldFinishSessionImmediately: Bool
         switch recordingState {
         case .starting, .recording:
             requestRecordingCancellation()
+            #if SILOQUY_REDESIGN
+            activeRecordingStartID = nil
+            pendingOutputToggle = nil
+            recordingState = .busy
+            let file = recordedFile
+            await recorder.stopRecording()
+            await finishStoppedCancellation(file: file, reason: reason)
+            #else
             await finishActiveRecorderCancellation()
-            shouldFinishSessionImmediately = true
+            #endif
         case .transcribing, .enhancing:
             requestRecordingCancellation()
             partialTranscript = ""
+            #if SILOQUY_REDESIGN
+            // Before recognition starts, toggleRecord is still awaiting the
+            // microphone. Only that caller can finish the stop and return to idle.
+            if activePipelineTranscriptionID == nil {
+                recordingState = .busy
+                return
+            }
+            // The running pipeline owns its URL. An immediate cancellation of
+            // the next start must not inherit it before allocating a new file.
+            recordedFile = nil
+            #endif
             recordingState = .idle
-            shouldFinishSessionImmediately = false
         case .idle, .busy:
+            #if SILOQUY_REDESIGN
+            guard recordingState != .busy else { return }
+            #endif
             partialTranscript = ""
             shouldCancelRecording = false
             recordingState = .idle
-            shouldFinishSessionImmediately = true
-        }
-
-        if shouldFinishSessionImmediately {
-            await finishRecorderSession()
         }
     }
 
@@ -339,10 +498,12 @@ class VoiceInkEngine: NSObject, ObservableObject {
         shouldCancelRecording = false
         partialTranscript = ""
         await recorder.stopRecording()
+        #if SILOQUY_REDESIGN
+        if let recordedFile { recordingCleanup.finishedRecording(at: recordedFile) }
+        #endif
         recordedFile = nil
         recordingState = .idle
         await cleanupResources()
-        await finishRecorderSession()
     }
 
     private func requestRecordingCancellation() {
@@ -356,20 +517,36 @@ class VoiceInkEngine: NSObject, ObservableObject {
         cancelCurrentSession()
     }
 
+    #if SILOQUY_REDESIGN
+    private func finishStoppedCancellation(file: URL?, reason: RecordingCancellation = .standard) async {
+        if let file {
+            if reason == .interruptedShortcut || recordingCleanup.shouldDiscardRecording(at: file) {
+                recordingCleanup.discardRecording(at: file)
+            } else {
+                await saveCanceledRecording(at: file)
+                recordingCleanup.finishedRecording(at: file)
+            }
+        }
+        recordedFile = nil
+        partialTranscript = ""
+        await cleanupResources()
+        shouldCancelRecording = false
+        recordingState = .idle
+    }
+    #else
     private func finishActiveRecorderCancellation() async {
         activeRecordingStartID = nil
         await recorder.stopRecording()
-        await saveCanceledRecording()
+        if let recordedFile { await saveCanceledRecording(at: recordedFile) }
         recordedFile = nil
         partialTranscript = ""
         recordingState = .idle
         await cleanupResources()
     }
+    #endif
 
-    private func saveCanceledRecording() async {
-        guard let recordedFile,
-              FileManager.default.fileExists(atPath: recordedFile.path)
-        else { return }
+    private func saveCanceledRecording(at recordedFile: URL) async {
+        guard FileManager.default.fileExists(atPath: recordedFile.path) else { return }
 
         let duration = await AudioFileMetadata.duration(for: recordedFile)
         let transcription = makeRecordingTranscription(
@@ -395,26 +572,19 @@ class VoiceInkEngine: NSObject, ObservableObject {
         duration: TimeInterval,
         transcriptionStatus: TranscriptionStatus
     ) -> Transcription {
-        let powerModeMetadata = currentPowerModeMetadata()
-
-        return Transcription(
+        let item = Transcription(
             text: text,
             duration: duration,
             audioFileURL: audioURL.absoluteString,
             transcriptionModelName: transcriptionModelManager.currentTranscriptionModel?.displayName,
-            powerModeName: powerModeMetadata.name,
-            powerModeEmoji: powerModeMetadata.emoji,
             transcriptionStatus: transcriptionStatus
         )
-    }
-
-    private func currentPowerModeMetadata() -> (name: String?, emoji: String?) {
-        guard let powerMode = PowerModeManager.shared.currentActiveConfiguration,
-              powerMode.isEnabled else {
-            return (nil, nil)
-        }
-
-        return (powerMode.name, powerMode.emoji)
+        #if SILOQUY_REDESIGN
+        // Capture the live selection even when cancellation skips the pipeline.
+        item.recordDictation(source: DictationLanguageManager.shared.current,
+                             action: enhancementService?.output(for: .recording))
+        #endif
+        return item
     }
 
     // MARK: - Resource Cleanup
@@ -435,22 +605,20 @@ class VoiceInkEngine: NSObject, ObservableObject {
         currentSession = nil
     }
 
-    private func finishRecorderSession() async {
-        enhancementService?.clearCapturedContexts()
-        await restorePowerModeIfNeeded()
-    }
-
-    private func restorePowerModeIfNeeded() async {
-        guard !UserDefaults.standard.bool(forKey: "powerModePersistConfig") else { return }
-
-        await PowerModeSessionManager.shared.endSession()
-        PowerModeManager.shared.setActiveConfiguration(nil)
-    }
-
     func cleanupResources() async {
+        #if SILOQUY_REDESIGN
+        // A language switch queues cleanup. A new take can already own the
+        // recorder when that task gets a turn on the main actor.
+        guard recordingState != .starting, recordingState != .recording else { return }
+        let pipelineID = activePipelineTranscriptionID
+        #endif
         logger.notice("cleanupResources: releasing model resources")
         activeRecordingStartID = nil
         await whisperModelManager.cleanupResources()
+        #if SILOQUY_REDESIGN
+        guard activePipelineTranscriptionID == pipelineID,
+              recordingState != .starting, recordingState != .recording else { return }
+        #endif
         await serviceRegistry.cleanup()
         logger.notice("cleanupResources: completed")
     }
@@ -464,18 +632,21 @@ class VoiceInkEngine: NSObject, ObservableObject {
             name: .licenseStatusChanged,
             object: nil
         )
+        #if !SILOQUY_REDESIGN
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handlePromptChange),
             name: .promptDidChange,
             object: nil
         )
+        #endif
     }
 
     @objc func handleLicenseStatusChanged() {
         pipeline.licenseViewModel = LicenseViewModel()
     }
 
+    #if !SILOQUY_REDESIGN
     @objc func handlePromptChange() {
         Task {
             let currentPrompt = UserDefaults.standard.string(forKey: "TranscriptionPrompt")
@@ -485,6 +656,7 @@ class VoiceInkEngine: NSObject, ObservableObject {
             }
         }
     }
+    #endif
 }
 
 enum AudioFileMetadata {

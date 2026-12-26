@@ -40,9 +40,7 @@ private struct LanguageParakeetDownloadControl: View {
 
 /// The languages you dictate in, each with its own model and shortcut.
 ///
-/// The language is the organising unit, not the model. A single global "default model"
-/// is only ever true for whichever language is active — Parakeet cannot transcribe
-/// Portuguese — so the model is shown where it applies, on the language that uses it.
+/// Each language shows the model used when that language is active.
 struct DictationLanguagesSection: View {
     @ObservedObject private var manager = DictationLanguageManager.shared
     @EnvironmentObject private var recordingShortcutManager: RecordingShortcutManager
@@ -97,6 +95,15 @@ struct DictationLanguagesSection: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(NSColor.controlBackgroundColor))
         .cornerRadius(10)
+        .task {
+            await manager.refreshInstalledAppleLocales()
+        }
+        // Reopening the main window can reuse this view without running its task again.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { notification in
+            guard let window = notification.object as? NSWindow,
+                  window === WindowManager.shared.currentMainWindow() else { return }
+            Task { await manager.refreshInstalledAppleLocales() }
+        }
         // A confirmation dialog rather than an alert: `ModelManagementView` already owns
         // an `.alert` on the enclosing ScrollView, and only one alert presents per
         // hierarchy — a nested one silently never appears.
@@ -279,6 +286,8 @@ struct DictationLanguagesSection: View {
             Label("No model on this Mac can transcribe \(language.englishName)", systemImage: "exclamationmark.triangle")
                 .font(.caption)
                 .foregroundColor(.orange)
+        } else if language.requiredModelName != nil, let selected {
+            Text(selected.displayName).font(.caption).foregroundStyle(.secondary)
         } else {
             Menu {
                 ForEach(candidates, id: \.name) { model in

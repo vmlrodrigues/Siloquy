@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import IOKit.hidsystem
 import SwiftUI
 
 struct ShortcutRecorder: View {
@@ -23,6 +24,13 @@ struct ShortcutRecorder: View {
     }
 
     var body: some View {
+        #if SILOQUY_REDESIGN
+        Button("Keyboard shortcuts") {
+            NotificationCenter.default.post(name: .navigateToDestination, object: nil,
+                                            userInfo: ["destination": ViewType.shortcuts.rawValue])
+        }
+        .buttonStyle(.link)
+        #else
         HStack(spacing: 4) {
             Button {
                 if recorder.isRecording {
@@ -60,6 +68,7 @@ struct ShortcutRecorder: View {
         .onDisappear {
             recorder.cancel()
         }
+        #endif
     }
 
     private var accessibilityLabel: String {
@@ -87,16 +96,31 @@ struct ShortcutRecorder: View {
     private static let shortcutRecordingDidStart = Notification.Name("ShortcutRecorderRecordingDidStart")
 }
 
-private struct ShortcutVisualization: View {
+struct ShortcutVisualization: View {
     let shortcut: Shortcut?
     let isRecording: Bool
+    var defaultLabel: String? = nil
+    #if SILOQUY_REDESIGN
+    private let emptyLabel = "Add shortcut"
+    #else
+    private let emptyLabel = "Record"
+    #endif
+
+    private func tokens(for shortcut: Shortcut) -> [String] {
+        #if SILOQUY_REDESIGN
+        if shortcut.isSingleModifierOnly { return [shortcut.instructionLabel] }
+        #endif
+        return shortcut.displayTokens
+    }
 
     var body: some View {
         HStack(spacing: 4) {
             if let shortcut {
-                ForEach(Array(shortcut.displayTokens.enumerated()), id: \.offset) { _, token in
+                ForEach(Array(tokens(for: shortcut).enumerated()), id: \.offset) { _, token in
                     ShortcutKeyCap(title: token, isRecording: isRecording)
                 }
+            } else if let defaultLabel, !isRecording {
+                ShortcutKeyCap(title: defaultLabel, isRecording: false)
             } else {
                 if isRecording {
                     Circle()
@@ -104,7 +128,7 @@ private struct ShortcutVisualization: View {
                         .frame(width: 5, height: 5)
                 }
 
-                Text(isRecording ? "Press shortcut" : "Record")
+                Text(isRecording ? "Press shortcut" : emptyLabel)
                     .font(.system(size: 12, weight: .medium))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -112,7 +136,7 @@ private struct ShortcutVisualization: View {
             }
         }
         .padding(4)
-        .frame(minWidth: shortcut == nil ? 104 : nil, minHeight: 26)
+        .frame(minWidth: shortcut == nil && defaultLabel == nil ? 104 : nil, minHeight: 26)
         .fixedSize(horizontal: true, vertical: false)
         .background {
             RoundedRectangle(cornerRadius: 6)
@@ -166,7 +190,15 @@ final class ShortcutRecorderModel: ObservableObject {
 
     private var localMonitor: Any?
     private var onCapture: ((Shortcut) -> Void)?
-    private var activeAction: ShortcutAction?
+    private(set) var activeAction: ShortcutAction?
+    #if SILOQUY_REDESIGN
+    @Published var errorMessage: String?
+    private let settings: DevShortcutSettings
+
+    init(settings: DevShortcutSettings = ShortcutStore.devSettings) {
+        self.settings = settings
+    }
+    #endif
     private var pendingModifierShortcut: Shortcut?
     private var peakModifierFlags: NSEvent.ModifierFlags = []
 
@@ -174,7 +206,7 @@ final class ShortcutRecorderModel: ObservableObject {
         removeRecordingMonitor()
     }
 
-    func start(action: ShortcutAction, onCapture: @escaping (Shortcut) -> Void) {
+    func start(action: ShortcutAction, onCapture: @escaping (Shortcut) -> Void = { _ in }) {
         cancel()
 
         activeAction = action
@@ -195,7 +227,12 @@ final class ShortcutRecorderModel: ObservableObject {
             return
         }
 
-        if let validationError = ShortcutValidator.validationError(for: shortcut, action: activeAction) {
+        #if SILOQUY_REDESIGN
+        let error = settings.validationError(for: shortcut, action: activeAction)
+        #else
+        let error = ShortcutValidator.validationError(for: shortcut, action: activeAction)
+        #endif
+        if let validationError = error {
             cancel()
             showErrorNotification(validationError.notificationTitle(for: shortcut))
             return
@@ -203,9 +240,14 @@ final class ShortcutRecorderModel: ObservableObject {
 
         let capture = onCapture
         removeRecordingMonitor()
+        #if SILOQUY_REDESIGN
+        // Commit while the app's shortcut handlers are still paused.
+        settings.setShortcut(shortcut, for: activeAction)
         resetRecordingState()
-
+        #else
+        resetRecordingState()
         ShortcutStore.setShortcut(shortcut, for: activeAction)
+        #endif
         capture?(shortcut)
     }
 
@@ -219,12 +261,16 @@ final class ShortcutRecorderModel: ObservableObject {
     }
 
     private func showErrorNotification(_ title: String) {
+        #if SILOQUY_REDESIGN
+        errorMessage = title
+        #else
         Task { @MainActor in
             NotificationManager.shared.showNotification(
                 title: title,
                 type: .error
             )
         }
+        #endif
     }
 
     private func installRecordingMonitor() {
@@ -242,13 +288,14 @@ final class ShortcutRecorderModel: ObservableObject {
         }
     }
 
-    private func handleRecordingEvent(_ event: NSEvent) -> Bool {
+    func handleRecordingEvent(_ event: NSEvent) -> Bool {
         guard isRecording else {
             return false
         }
 
         switch event.type {
         case .keyDown:
+            if event.isARepeat { return true }
             return handleKeyDown(keyCode: event.keyCode, modifierFlags: event.modifierFlags)
         case .flagsChanged:
             return handleFlagsChanged(keyCode: event.keyCode, modifierFlags: event.modifierFlags)
@@ -269,6 +316,14 @@ final class ShortcutRecorderModel: ObservableObject {
             return true
         }
 
+        #if SILOQUY_REDESIGN && LOCAL_BUILD
+        // Dev leaves Right Command combinations to the user's other dictation app.
+        if modifierFlags.rawValue & UInt(NX_DEVICERCMDKEYMASK) != 0 {
+            cancel()
+            errorMessage = "Use Left Command for key combinations. Right Command combinations pass through to other apps."
+            return true
+        }
+        #endif
         let shortcut = Shortcut.key(keyCode: keyCode, modifierFlags: modifiers)
         previewShortcut = shortcut
         finish(with: shortcut)

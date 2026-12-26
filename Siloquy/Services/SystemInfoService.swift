@@ -57,11 +57,6 @@ class SystemInfoService {
         CLIPBOARD & PASTE SETTINGS:
         Restore Clipboard After Paste: \(UserDefaults.standard.bool(forKey: "restoreClipboardAfterPaste"))
         Clipboard Restore Delay: \(UserDefaults.standard.double(forKey: "clipboardRestoreDelay"))s
-        Paste Method: \(PasteMethod.current().displayName)
-
-        POWER MODE:
-        Power Mode Enabled: \(UserDefaults.standard.bool(forKey: "powerModeUIFlag"))
-        Persist Configured Preferences: \(UserDefaults.standard.bool(forKey: "powerModePersistConfig"))
 
         DATA CLEANUP SETTINGS:
         Auto-Delete Transcriptions: \(UserDefaults.standard.bool(forKey: "IsTranscriptionCleanupEnabled"))
@@ -70,8 +65,7 @@ class SystemInfoService {
         Audio Retention Period: \(UserDefaults.standard.integer(forKey: "AudioRetentionPeriod")) days
 
         PERMISSIONS:
-        Accessibility: \(getAccessibilityStatus())
-        Screen Recording: \(getScreenRecordingStatus())
+        \(DictationAccess.Pane.current.title): \(getAccessibilityStatus())
         Microphone: \(getMicrophoneStatus())
         """
 
@@ -157,7 +151,7 @@ class SystemInfoService {
 
     private func getCurrentTranscriptionModel() -> String {
         if let modelName = UserDefaults.standard.string(forKey: "CurrentTranscriptionModel") {
-            if let model = TranscriptionModelRegistry.models.first(where: { $0.name == modelName }) {
+            if let model = TranscriptionModelRegistry.appModels.first(where: { $0.name == modelName }) {
                 return model.displayName
             }
             return modelName
@@ -166,18 +160,31 @@ class SystemInfoService {
     }
 
     private func getAIEnhancementStatus() -> String {
+        #if SILOQUY_REDESIGN
+        let id = UserDefaults.standard.string(forKey: "dictationLanguageCurrent") ?? ""
+        let language = DictationLanguage.named(id) ?? .english
+        return AIEnhancementService.startsEnhanced(for: language) ? "Enhanced" : "Original"
+        #else
         let enhancementEnabled = UserDefaults.standard.bool(forKey: "isAIEnhancementEnabled")
         return enhancementEnabled ? "Enabled" : "Disabled"
+        #endif
     }
 
     private func getAIProvider() -> String {
+        #if SILOQUY_REDESIGN
+        AIProvider.gemmaLocal.rawValue
+        #else
         if let providerRaw = UserDefaults.standard.string(forKey: "selectedAIProvider") {
             return providerRaw
         }
         return "None selected"
+        #endif
     }
 
     private func getAIModel() -> String {
+        #if SILOQUY_REDESIGN
+        GemmaService.e4b.displayName
+        #else
         if let providerRaw = UserDefaults.standard.string(forKey: "selectedAIProvider") {
             let modelKey = "\(providerRaw)SelectedModel"
             if let savedModel = UserDefaults.standard.string(forKey: modelKey), !savedModel.isEmpty {
@@ -186,13 +193,13 @@ class SystemInfoService {
             return "Default (\(providerRaw))"
         }
         return "None selected"
+        #endif
     }
     private func getAccessibilityStatus() -> String {
-        return AXIsProcessTrusted() ? "Granted" : "Not Granted"
-    }
-
-    private func getScreenRecordingStatus() -> String {
-        return CGPreflightScreenCaptureAccess() ? "Granted" : "Not Granted"
+        let access = DictationAccess.read()
+        if access.awaitingKeystrokes { return "Override granted (posting keyboard events unavailable)" }
+        if access.limited { return "Limited (automatic paste unavailable)" }
+        return access.allowed ? "Granted" : "Not Granted"
     }
 
     private func getMicrophoneStatus() -> String {

@@ -83,7 +83,7 @@ enum AIProvider: String, CaseIterable {
         case .assemblyAI:
             return "universal-3-pro"
         case .gemmaLocal:
-            return "Gemma 4 E4B"
+            return GemmaService.e4b.displayName
         case .ollama:
             return UserDefaults.standard.string(forKey: "ollamaSelectedModel") ?? "mistral"
         case .localCLI:
@@ -157,9 +157,13 @@ enum AIProvider: String, CaseIterable {
         case .assemblyAI:
             return ["universal-3-pro"]
         case .gemmaLocal:
-            // Derive from the catalog so Power Modes and pickers can offer
+            #if SILOQUY_REDESIGN
+            return [GemmaService.e4b.displayName]
+            #else
+            // Derive from the catalog so pickers can offer
             // every local model, not a stale hardcoded list (#20).
             return GemmaService.catalog.map(\.displayName)
+            #endif
         case .ollama:
             return []
         case .localCLI:
@@ -191,8 +195,26 @@ enum AIProvider: String, CaseIterable {
 }
 
 class AIService: ObservableObject {
-    @Published var apiKey: String = ""
     @Published var isAPIKeyValid: Bool = false
+    private var cancellables = Set<AnyCancellable>()
+
+    #if SILOQUY_REDESIGN
+    // A fixed provider means old cloud, CLI and Ollama settings are never
+    // loaded, migrated or probed when opening the redesigned app.
+    let selectedProvider: AIProvider = .gemmaLocal
+    let gemmaService: GemmaService
+    var currentModel: String { GemmaService.e4b.displayName }
+    var availableModels: [String] { [currentModel] }
+    var connectedProviders: [AIProvider] { gemmaService.isModelDownloaded ? [.gemmaLocal] : [] }
+
+    init(defaults: UserDefaults = .standard, modelDirectory: URL? = nil, automaticallyInitialize: Bool = true) {
+        gemmaService = GemmaService(defaults: defaults, modelDirectory: modelDirectory,
+                                    fixedModel: GemmaService.e4b, automaticallyInitialize: automaticallyInitialize)
+        isAPIKeyValid = gemmaService.isModelDownloaded
+        observeGemma()
+    }
+    #else
+    @Published var apiKey: String = ""
     @Published var customBaseURL: String = UserDefaults.standard.string(forKey: "customProviderBaseURL") ?? "" {
         didSet {
             userDefaults.set(customBaseURL, forKey: "customProviderBaseURL")
@@ -242,7 +264,6 @@ class AIService: ObservableObject {
     private lazy var ollamaService = OllamaService()
     private lazy var localCLIService = LocalCLIService()
     var gemmaService = GemmaService()
-    private var cancellables = Set<AnyCancellable>()
     
     @Published private var openRouterModels: [String] = []
     
@@ -333,7 +354,11 @@ class AIService: ObservableObject {
 
         loadSavedModelSelections()
         loadSavedOpenRouterModels()
+        observeGemma()
+    }
+    #endif
 
+    private func observeGemma() {
         // Forward GemmaService state changes so views observing AIService re-render,
         // and keep isAPIKeyValid in sync when the model is downloaded or deleted.
         gemmaService.objectWillChange
@@ -352,6 +377,7 @@ class AIService: ObservableObject {
             .store(in: &cancellables)
     }
     
+    #if !SILOQUY_REDESIGN
     private func loadSavedModelSelections() {
         for provider in AIProvider.allCases {
             let key = "\(provider.rawValue)SelectedModel"
@@ -383,9 +409,7 @@ class AIService: ObservableObject {
         }
 
         if selectedProvider == .gemmaLocal {
-            // Power Modes (and any other caller) select local models by display
-            // name; propagate to GemmaService so the engine actually switches —
-            // without this the selection is a silent no-op (#20).
+            // Map display names to the model identifier used by GemmaService (#20).
             if let entry = GemmaService.catalog.first(where: { $0.displayName == model }) {
                 Task { @MainActor [weak self] in
                     guard let self, self.gemmaService.isDownloaded(entry) else { return }
@@ -493,6 +517,7 @@ class AIService: ObservableObject {
     func enhanceWithOllama(text: String, systemPrompt: String, timeout: TimeInterval = 30) async throws -> String {
         try await ollamaService.enhance(text, withSystemPrompt: systemPrompt, timeout: timeout)
     }
+    #endif
 
     func enhanceWithGemma(text: String, systemPrompt: String, timeout: TimeInterval = 30) async throws -> String {
         try await gemmaService.enhance(text, withSystemPrompt: systemPrompt, timeout: timeout)
@@ -506,6 +531,7 @@ class AIService: ObservableObject {
         NotificationCenter.default.post(name: .AppSettingsDidChange, object: nil)
     }
     
+    #if !SILOQUY_REDESIGN
     func updateOllamaBaseURL(_ newURL: String) {
         ollamaService.baseURL = newURL
         userDefaults.set(newURL, forKey: "ollamaBaseURL")
@@ -562,4 +588,5 @@ class AIService: ObservableObject {
             }
         }
     }
+    #endif
 }

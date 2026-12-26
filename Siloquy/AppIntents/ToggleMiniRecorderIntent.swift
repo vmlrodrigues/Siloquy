@@ -10,6 +10,9 @@ struct ToggleMiniRecorderIntent: AppIntent {
     
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard SetupProgress.isComplete else {
+            return .result(dialog: IntentDialog(stringLiteral: "Finish setup in Siloquy before dictating in another app."))
+        }
         NotificationCenter.default.post(name: .toggleMiniRecorder, object: nil)
         
         let dialog = IntentDialog(stringLiteral: "Siloquy recorder toggled")

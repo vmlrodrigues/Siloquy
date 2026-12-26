@@ -19,7 +19,7 @@ enum PredefinedPrompts {
     /// whichever model is selected silently gets the prompt that measured best
     /// with it. The big model earns the full prompt; small models corrupt under
     /// long prompts (they parrot examples and leak prompt sections), so they
-    /// get a minimal one. Not user-visible — custom prompts still win.
+    /// get a minimal one.
     static func localModelPromptText(forModelID id: String) -> String {
         id == "gemma4-e4b" ? localPromptFull : localPromptLight
     }
@@ -74,17 +74,20 @@ enum PredefinedPrompts {
     }
     
     static func createDefaultPrompts() -> [CustomPrompt] {
-        [
-            CustomPrompt(
-                id: defaultPromptId,
-                title: "Default",
-                promptText: PromptTemplates.all.first { $0.title == "System Default" }?.promptText ?? "",
-                icon: "checkmark.seal.fill",
-                description: "Default mode to improved clarity and accuracy of the transcription",
-                isPredefined: true,
-                useSystemInstructions: true
-            ),
-            
+        #if SILOQUY_REDESIGN
+        return [refinePrompt()]
+        #else
+        let standard = CustomPrompt(
+            id: defaultPromptId,
+            title: "Default",
+            promptText: PromptTemplates.all.first { $0.title == "System Default" }?.promptText ?? "",
+            icon: "checkmark.seal.fill",
+            description: "Default mode to improved clarity and accuracy of the transcription",
+            isPredefined: true,
+            useSystemInstructions: true
+        )
+        return [
+            standard,
             CustomPrompt(
                 id: assistantPromptId,
                 title: "Assistant",
@@ -92,13 +95,33 @@ enum PredefinedPrompts {
                 icon: "bubble.left.and.bubble.right.fill",
                 description: "AI assistant that provides direct answers to queries",
                 isPredefined: true,
-                useSystemInstructions: false,
-                // Assistant is the prompt that earns the context. Asking it to summarise
-                // or reply to something only works if it can see what you are looking at,
-                // where a clean-up prompt would pay the same cost for a spelling hint.
-                usesClipboardContext: true,
-                usesScreenContext: true
+                useSystemInstructions: false
             )
         ]
+        #endif
     }
+
+    #if SILOQUY_REDESIGN
+    static func isRetired(_ id: UUID) -> Bool {
+        id == assistantPromptId || id == retiredLocalModelPromptId
+    }
+
+    static func refinePrompt() -> CustomPrompt {
+        CustomPrompt(
+            id: defaultPromptId, title: "Default", promptText: localPromptFull,
+            icon: "checkmark.seal.fill", isPredefined: true,
+            useSystemInstructions: false
+        )
+    }
+
+    /// Include disabled languages so their saved translation choices can be restored.
+    static func isBuiltIn(_ id: UUID) -> Bool {
+        id == defaultPromptId || DictationLanguage.available.contains { $0.translationPromptID == id }
+    }
+
+    static func isBuiltIn(_ prompt: CustomPrompt) -> Bool {
+        guard let target = prompt.targetLanguage else { return prompt.id == defaultPromptId }
+        return DictationLanguage.named(target)?.translationPromptID == prompt.id
+    }
+    #endif
 }

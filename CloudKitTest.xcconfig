@@ -3,7 +3,7 @@
 // environment. Signing is deliberately left to the Makefile's automatic-signing args —
 // CloudKit needs a real provisioning profile, not the ad-hoc identity `make local` uses.
 
-SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) LOCAL_BUILD CLOUDKIT_TEST
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) LOCAL_BUILD SILOQUY_REDESIGN CLOUDKIT_TEST
 ARCHS = arm64
 VALID_ARCHS = arm64
 PRODUCT_BUNDLE_IDENTIFIER = com.victorrodrigues.siloquy.dev

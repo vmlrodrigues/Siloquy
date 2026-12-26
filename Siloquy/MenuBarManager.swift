@@ -8,6 +8,12 @@ class MenuBarManager: ObservableObject {
     @Published var isMenuBarOnly: Bool {
         didSet {
             UserDefaults.standard.set(isMenuBarOnly, forKey: "IsMenuBarOnly")
+            #if SILOQUY_REDESIGN
+            // Keep the open window in place. windowDidClose handles the transition.
+            if isMenuBarOnly && NSApplication.shared.windows.contains(where: {
+                $0.isVisible && $0.level == .normal && !$0.styleMask.contains(.nonactivatingPanel)
+            }) { return }
+            #endif
             updateAppActivationPolicy()
         }
     }

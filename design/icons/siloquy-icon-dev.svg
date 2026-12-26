@@ -1,50 +1,43 @@
-<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Siloquy Dev</title>
   <defs>
-    <linearGradient id="bg" x1="0.2" y1="0" x2="0.8" y2="1">
-      <stop offset="0" stop-color="#3A3431"/><stop offset="0.55" stop-color="#241A15"/><stop offset="1" stop-color="#130E0B"/>
+    <path id="tile" d="M356 100H668C757 100 793 106 827 125Q874 150 899 197C918 231 924 267 924 356V668C924 757 918 793 899 827Q874 874 827 899C793 918 757 924 668 924H356C267 924 231 918 197 899Q150 874 125 827C106 793 100 757 100 668V356C100 267 106 231 125 197Q150 150 197 125C231 106 267 100 356 100Z"/>
+    <linearGradient id="paper" x1="0.35" y1="0" x2="0.62" y2="1">
+      <stop stop-color="#393631"/>
+      <stop offset=".52" stop-color="#211f1c"/>
+      <stop offset="1" stop-color="#131210"/>
     </linearGradient>
-    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.52">
-      <stop offset="0" stop-color="#D98A45" stop-opacity="0.55"/><stop offset="0.7" stop-color="#C97A3C" stop-opacity="0.10"/><stop offset="1" stop-color="#C97A3C" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.10"/><stop offset="0.45" stop-color="#FFFFFF" stop-opacity="0"/>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#ffffff" stop-opacity=".27"/>
+      <stop offset=".32" stop-color="#faf4e9" stop-opacity=".08"/>
+      <stop offset="1" stop-opacity=".62"/>
     </linearGradient>
-    <linearGradient id="mic" x1="0.3" y1="0" x2="0.7" y2="1">
-      <stop offset="0" stop-color="#FBD79E"/><stop offset="0.45" stop-color="#E1A05B"/><stop offset="1" stop-color="#A85E28"/>
+    <linearGradient id="ember" x1=".25" y1="0" x2=".55" y2="1">
+      <stop stop-color="#ff9263"/>
+      <stop offset=".46" stop-color="#ff7448"/>
+      <stop offset="1" stop-color="#ef4a1d"/>
     </linearGradient>
-    <linearGradient id="micEdge" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.5"/><stop offset="0.25" stop-color="#FFFFFF" stop-opacity="0"/>
-    </linearGradient>
-    <filter id="drop" x="-40%" y="-40%" width="180%" height="180%">
-      <feGaussianBlur in="SourceAlpha" stdDeviation="18"/>
-      <feOffset dy="14" result="o"/><feComponentTransfer><feFuncA type="linear" slope="0.45"/></feComponentTransfer>
-      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="180%">
+      <feGaussianBlur stdDeviation="14"/>
     </filter>
-    <clipPath id="squircle"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="39"/>
+    </filter>
+    <!-- SetupWordmark at 20x. The round ends add a total of 70 to each height. -->
+    <path id="wave" transform="rotate(12 512 512)" fill="none" stroke-linecap="round"
+          stroke-width="70" d="M272 447v130M392 347v330M512 277v470M632 387v250M752 467v90"/>
   </defs>
-
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
-  <g clip-path="url(#squircle)">
-    <rect x="100" y="100" width="824" height="824" fill="url(#glow)"/>
-    <rect x="100" y="100" width="824" height="430" fill="url(#sheen)"/>
+  <use xlink:href="#tile" y="16" fill="#100a06" opacity=".28" filter="url(#shadow)"/>
+  <use xlink:href="#tile" fill="url(#paper)" stroke="#151310" stroke-width="3"/>
+  <use xlink:href="#tile" transform="translate(3.072 3.072) scale(.994)" fill="none" stroke="url(#rim)" stroke-width="5"/>
+  <g filter="url(#glow)" opacity=".22">
+    <use xlink:href="#wave" stroke="#ff4e1d"/>
   </g>
-  <rect x="101" y="101" width="822" height="822" rx="184" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="2"/>
-
-  <g filter="url(#drop)">
-    <g fill="none" stroke="url(#mic)" stroke-linecap="round">
-      <path d="M360 468 A152 152 0 0 0 664 468" stroke-width="32"/>
-      <line x1="512" y1="620" x2="512" y2="716" stroke-width="32"/>
-      <line x1="450" y1="716" x2="574" y2="716" stroke-width="32"/>
-    </g>
-    <rect x="435" y="296" width="154" height="278" rx="77" fill="url(#mic)"/>
-    <rect x="435" y="296" width="154" height="278" rx="77" fill="url(#micEdge)"/>
-    <g stroke="#5A3418" stroke-opacity="0.32" stroke-width="9" stroke-linecap="round">
-      <line x1="470" y1="358" x2="554" y2="358"/><line x1="470" y1="405" x2="554" y2="405"/><line x1="470" y1="452" x2="554" y2="452"/>
-    </g>
-    <ellipse cx="482" cy="345" rx="26" ry="52" fill="#FFFFFF" opacity="0.28"/>
+  <g filter="url(#shadow)" opacity=".7">
+    <use xlink:href="#wave" y="17" stroke="#110a04"/>
   </g>
-  <g clip-path="url(#squircle)">
-    <rect x="100" y="760" width="824" height="164" fill="#FF3B30"/>
-    <text x="512" y="876" font-family="Helvetica, Arial, sans-serif" font-size="90" font-weight="bold" fill="#FFFFFF" text-anchor="middle" letter-spacing="8">DEV</text>
-  </g>
+  <use xlink:href="#wave" y="6" stroke="#ab3815"/>
+  <use xlink:href="#wave" y="-3" stroke="#ffbc95"/>
+  <use xlink:href="#wave" stroke="url(#ember)"/>
 </svg>

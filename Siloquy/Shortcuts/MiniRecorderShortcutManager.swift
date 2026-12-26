@@ -7,8 +7,17 @@ class MiniRecorderShortcutManager: ObservableObject {
     private var engine: VoiceInkEngine
     private var recorderUIManager: RecorderUIManager
     private var visibilityTask: Task<Void, Never>?
+    #if SILOQUY_REDESIGN
+    private var stateTask: Task<Void, Never>?
+    private var monitoredStartID: UUID?
+    #endif
     private var shortcutChangeObserver: NSObjectProtocol?
     private let visibleRecorderMonitor = ShortcutMonitor()
+    var isSuspended = false {
+        didSet {
+            if oldValue != isSuspended { refreshVisibleShortcuts() }
+        }
+    }
     
     // Double-tap Escape handling
     private var firstEscapePressTime: Date? = nil
@@ -28,12 +37,14 @@ class MiniRecorderShortcutManager: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] notification in
+            #if !SILOQUY_REDESIGN
             guard
                 let action = notification.object as? ShortcutAction,
                 action == .cancelRecorder || action == .toggleEnhancement
             else {
                 return
             }
+            #endif
 
             Task { @MainActor in
                 self?.refreshVisibleShortcuts()
@@ -42,21 +53,18 @@ class MiniRecorderShortcutManager: ObservableObject {
     }
 
     private func setupVisibilityObserver() {
-        visibilityTask = Task { @MainActor in
-            for await isVisible in recorderUIManager.$isMiniRecorderVisible.values {
-                if isVisible {
-                    refreshVisibleShortcuts()
-                } else {
-                    visibleRecorderMonitor.stop()
-                    resetEscapeState()
-                }
+        #if SILOQUY_REDESIGN
+        stateTask = Task { @MainActor [weak self, engine] in
+            for await _ in engine.$recordingState.values {
+                self?.refreshVisibleShortcuts()
             }
         }
-    }
-
-    private var canUsePowerModeShortcuts: Bool {
-        UserDefaults.standard.bool(forKey: "powerModeUIFlag") &&
-            !PowerModeManager.shared.enabledConfigurations.isEmpty
+        #endif
+        visibilityTask = Task { @MainActor [weak self, recorderUIManager] in
+            for await _ in recorderUIManager.$isMiniRecorderVisible.values {
+                self?.refreshVisibleShortcuts()
+            }
+        }
     }
 
     private func resetEscapeState() {
@@ -65,38 +73,81 @@ class MiniRecorderShortcutManager: ObservableObject {
         escapeTimeoutTask = nil
     }
     
+    #if SILOQUY_REDESIGN
+    static func activeActions(state: RecordingState, prompts: [CustomPrompt]) -> [ShortcutAction] {
+        guard state == .recording else { return [.cancelRecorder] }
+        let tools = prompts.filter(PredefinedPrompts.isBuiltIn)
+        return ShortcutAction.miniRecorderStoredActions + tools.map { .writingPrompt($0.id) }
+    }
+
+    static func recorderBindings(state: RecordingState, prompts: [CustomPrompt],
+                                 settings: DevShortcutSettings) -> [ShortcutAction: Shortcut] {
+        var bindings: [ShortcutAction: Shortcut] = [:]
+        for action in activeActions(state: state, prompts: prompts) {
+            bindings[action] = settings.shortcut(for: action)
+        }
+        // An output modifier runs only after an uninterrupted release.
+        // Prompt and custom key combinations stay with the active editor
+        // until the microphone opens.
+        if state == .starting, let output = settings.shortcut(for: .toggleEnhancement),
+           output.isSingleModifierOnly {
+            bindings[.toggleEnhancement] = output
+        }
+        if bindings[.toggleEnhancement] != nil {
+            bindings[.miniRecorderAlternateOutput] = settings.outputAlternate
+        }
+        return bindings
+    }
+    #endif
+
     private func refreshVisibleShortcuts() {
-        guard recorderUIManager.isMiniRecorderVisible else {
+        let visible = recorderUIManager.isMiniRecorderVisible
+        #if SILOQUY_REDESIGN
+        let startID = engine.activeRecordingStartID
+        let starting = engine.recordingState == .starting && startID != nil
+        #else
+        let starting = false
+        #endif
+        guard !isSuspended, visible || starting else {
             visibleRecorderMonitor.stop()
             resetEscapeState()
             return
         }
 
+        #if SILOQUY_REDESIGN
+        let prompts = engine.getEnhancementService()?.allPrompts ?? []
+        var shortcuts = Self.recorderBindings(state: engine.recordingState, prompts: prompts,
+                                               settings: ShortcutStore.devSettings)
+        #else
         var shortcuts = ShortcutStore.shortcuts(for: ShortcutAction.miniRecorderStoredActions)
+        shortcuts.merge(ShortcutStore.promptShortcuts) { _, prompt in prompt }
+        #endif
 
-        if ShortcutStore.shortcut(for: .cancelRecorder) == nil {
+        if shortcuts[.cancelRecorder] == nil {
             shortcuts[.miniRecorderEscape] = .key(keyCode: UInt16(kVK_Escape), modifierFlags: [])
         }
 
-        for (index, keyCode) in Self.digitKeyCodes.enumerated() {
-            shortcuts[.miniRecorderPrompt(index)] = .key(
-                keyCode: keyCode,
-                modifierFlags: [.command]
-            )
+        #if SILOQUY_REDESIGN
+        if monitoredStartID == startID {
+            if visibleRecorderMonitor.matches(shortcuts) { return }
+            if startID != nil, engine.recordingState == .recording,
+               visibleRecorderMonitor.addRecorderBindings(shortcuts) { return }
         }
-
-        if canUsePowerModeShortcuts {
-            for (index, keyCode) in Self.digitKeyCodes.enumerated() {
-                shortcuts[.miniRecorderPowerMode(index)] = .key(
-                    keyCode: keyCode,
-                    modifierFlags: [.option]
-                )
-            }
-        }
-
+        monitoredStartID = startID
+        #else
+        if visibleRecorderMonitor.matches(shortcuts) { return }
+        resetEscapeState()
+        #endif
         visibleRecorderMonitor.start(
             shortcuts: shortcuts,
             onKeyDown: { [weak self] action, _ in
+                #if SILOQUY_REDESIGN
+                if action == .toggleEnhancement || action == .miniRecorderAlternateOutput {
+                    guard let self, !self.isSuspended, let startID else { return }
+                    self.engine.toggleRecordingOutput(for: startID)
+                    return
+                }
+                #endif
                 Task { @MainActor in
                     await self?.handleMiniRecorderShortcut(action)
                 }
@@ -106,21 +157,29 @@ class MiniRecorderShortcutManager: ObservableObject {
     }
 
     private func handleMiniRecorderShortcut(_ action: ShortcutAction) async {
-        guard recorderUIManager.isMiniRecorderVisible else { return }
+        guard !isSuspended, recorderUIManager.isMiniRecorderVisible else { return }
 
         switch action {
         case .cancelRecorder:
             guard ShortcutStore.shortcut(for: .cancelRecorder) != nil else { return }
             await recorderUIManager.cancelRecording()
+        #if !SILOQUY_REDESIGN
         case .toggleEnhancement:
             guard let enhancementService = engine.getEnhancementService() else { return }
             enhancementService.isEnhancementEnabled.toggle()
+        #endif
         case .miniRecorderEscape:
             await handleEscapeShortcut()
+        #if SILOQUY_REDESIGN
+        case .writingPrompt(let id):
+            guard engine.recordingState == .recording,
+                  let service = engine.getEnhancementService(),
+                  let prompt = service.allPrompts.first(where: { $0.id == id }) else { return }
+            service.chooseLivePrompt(prompt)
+        #else
         case .miniRecorderPrompt(let index):
             handlePromptShortcut(index: index)
-        case .miniRecorderPowerMode(let index):
-            await handlePowerModeSelectionShortcut(index: index)
+        #endif
         default:
             break
         }
@@ -151,6 +210,7 @@ class MiniRecorderShortcutManager: ObservableObject {
         }
     }
 
+    #if !SILOQUY_REDESIGN
     private func handlePromptShortcut(index: Int) {
         guard let enhancementService = engine.getEnhancementService() else { return }
 
@@ -167,19 +227,7 @@ class MiniRecorderShortcutManager: ObservableObject {
 
         enhancementService.setActivePrompt(prompt)
     }
-
-    private func handlePowerModeSelectionShortcut(index: Int) async {
-        guard canUsePowerModeShortcuts else { return }
-
-        let powerModeManager = PowerModeManager.shared
-        let availableConfigurations = powerModeManager.enabledConfigurations
-
-        guard index < availableConfigurations.count else { return }
-
-        let selectedConfig = availableConfigurations[index]
-        powerModeManager.setActiveConfiguration(selectedConfig)
-        await PowerModeSessionManager.shared.beginSession(with: selectedConfig)
-    }
+    #endif
 
     deinit {
         if let shortcutChangeObserver {
@@ -187,22 +235,12 @@ class MiniRecorderShortcutManager: ObservableObject {
         }
 
         visibilityTask?.cancel()
+        #if SILOQUY_REDESIGN
+        stateTask?.cancel()
+        #endif
         MainActor.assumeIsolated {
             visibleRecorderMonitor.stop()
             resetEscapeState()
         }
     }
-
-    private static let digitKeyCodes: [UInt16] = [
-        UInt16(kVK_ANSI_1),
-        UInt16(kVK_ANSI_2),
-        UInt16(kVK_ANSI_3),
-        UInt16(kVK_ANSI_4),
-        UInt16(kVK_ANSI_5),
-        UInt16(kVK_ANSI_6),
-        UInt16(kVK_ANSI_7),
-        UInt16(kVK_ANSI_8),
-        UInt16(kVK_ANSI_9),
-        UInt16(kVK_ANSI_0)
-    ]
 }

@@ -1,3 +1,4 @@
+#if !SILOQUY_REDESIGN
 import Foundation
 
 struct TemplatePrompt: Identifiable {
@@ -103,3 +104,4 @@ enum PromptTemplates {
         ]
     }
 }
+#endif

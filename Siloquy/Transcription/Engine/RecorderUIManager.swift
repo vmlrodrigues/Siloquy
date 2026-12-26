@@ -40,6 +40,11 @@ class RecorderUIManager: ObservableObject {
 
     private weak var engine: VoiceInkEngine?
     private var recorder: Recorder?
+    #if SILOQUY_REDESIGN
+    weak var menuBarManager: MenuBarManager?
+    private var isCancelling = false
+    private var pendingLocaleCheck: UUID?
+    #endif
 
     private let logger = Logger(subsystem: "com.victorrodrigues.siloquy", category: "RecorderUIManager")
 
@@ -81,15 +86,21 @@ class RecorderUIManager: ObservableObject {
 
     // MARK: - Mini Recorder Management
 
-    func toggleMiniRecorder(powerModeId: UUID? = nil) async {
+    func toggleMiniRecorder() async {
         guard let engine = engine else { return }
         logger.notice("toggleMiniRecorder called – visible=\(self.isMiniRecorderVisible, privacy: .public), state=\(String(describing: engine.recordingState), privacy: .public)")
 
-        if isMiniRecorderVisible {
+        #if SILOQUY_REDESIGN
+        guard !isCancelling else { return }
+        let hasSession = isMiniRecorderVisible || engine.recordingState != .idle
+        #else
+        let hasSession = isMiniRecorderVisible
+        #endif
+        if hasSession {
             switch engine.recordingState {
             case .recording:
                 logger.notice("toggleMiniRecorder: stopping recording (was recording)")
-                await engine.toggleRecord(powerModeId: powerModeId)
+                await engine.toggleRecord()
             case .starting, .transcribing, .enhancing:
                 logger.notice("toggleMiniRecorder: cancelling active recorder work")
                 await cancelRecording()
@@ -98,9 +109,74 @@ class RecorderUIManager: ObservableObject {
                 await dismissMiniRecorder()
             }
         } else {
+            #if SILOQUY_REDESIGN
+            guard !AudioTranscriptionManager.shared.isProcessingAudio else {
+                NotificationManager.shared.showNotification(title: "Finish transcribing files before dictating.", type: .warning)
+                return
+            }
+            let languages = DictationLanguageManager.shared
+            guard !languages.isPreparingOffline else {
+                NotificationManager.shared.showNotification(title: "Wait for offline setup to finish before dictating.", type: .warning)
+                return
+            }
+            let current = languages.current
+            var verifiedCheck: UUID?
+            defer {
+                if let verifiedCheck, engine.recordingState == .idle {
+                    engine.endLocaleCheck(verifiedCheck)
+                }
+            }
+            if languages.needsAppleCheck(for: current) {
+                // Key-up must be able to cancel even before the microphone
+                // opens. A late result must never start a subsequent session.
+                let check = engine.beginLocaleCheck()
+                pendingLocaleCheck = check
+                await languages.refreshSpeechModels(for: current)
+                guard pendingLocaleCheck == check else { return }
+                pendingLocaleCheck = nil
+                guard engine.recordingState == .starting else { return }
+                verifiedCheck = check
+                engine.recordingState = .idle
+                guard !Task.isCancelled, current == languages.current else { return }
+            }
+            languages.refreshSpeechModels()
+            if let service = engine.enhancementService,
+               service.output(for: .idle)?.isTranslation == true,
+               service.getAIService()?.gemmaService.needsSetup != false {
+                NotificationManager.shared.showNotification(
+                    title: "Choose Original on Home or set up Gemma before translating.",
+                    type: .warning, duration: 8,
+                    actionButton: ("Set up", { TranslationRecovery.openSetup() })
+                )
+                return
+            }
+            if let reason = AudioDeviceManager.shared.microphoneUnavailableReason {
+                NotificationManager.shared.showNotification(title: reason, type: .warning)
+                return
+            }
+            let state = languages.state(of: current)
+            guard let selected = state.selected, state.isReady else {
+                NotificationManager.shared.showNotification(
+                    title: "Set up \(current.nativeName) in Languages before dictating.",
+                    type: .warning, duration: 8,
+                    actionButton: ("Languages", { [weak menuBarManager] in
+                        menuBarManager?.openMainWindowAndNavigate(to: "Languages")
+                    })
+                )
+                return
+            }
+            if engine.currentTranscriptionModel?.name != selected.name {
+                languages.select(current)
+                guard engine.currentTranscriptionModel?.name == selected.name else { return }
+            }
+            #endif
             SoundManager.shared.playStartSound()
             isMiniRecorderVisible = true
-            await engine.toggleRecord(powerModeId: powerModeId)
+            #if SILOQUY_REDESIGN
+            await engine.toggleRecord(afterLocaleCheck: verifiedCheck)
+            #else
+            await engine.toggleRecord()
+            #endif
         }
     }
 
@@ -116,6 +192,9 @@ class RecorderUIManager: ObservableObject {
 
     func resetOnLaunch() async {
         guard let engine = engine else { return }
+        #if SILOQUY_REDESIGN
+        pendingLocaleCheck = nil
+        #endif
         logger.notice("Resetting recording state on launch")
         await engine.resetRecordingSession()
         hideRecorderPanel()
@@ -123,16 +202,34 @@ class RecorderUIManager: ObservableObject {
         miniRecorderError = nil
     }
 
-    func cancelRecording() async {
+    func cancelRecording(_ reason: RecordingCancellation = .standard) async {
         guard let engine = engine else { return }
+        #if SILOQUY_REDESIGN
+        guard !isCancelling else { return }
+        if let check = pendingLocaleCheck {
+            pendingLocaleCheck = nil
+            engine.endLocaleCheck(check)
+            return
+        }
+        isCancelling = true
+        defer { isCancelling = false }
+        #endif
         logger.notice("cancelRecording called")
-        await engine.cancelRecording()
+        await engine.cancelRecording(reason)
         await dismissMiniRecorder()
     }
 
     // MARK: - Notification Handling
 
     private func setupNotifications() {
+        #if SILOQUY_REDESIGN
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleInputLoss),
+            name: .recordingInputLost,
+            object: nil
+        )
+        #endif
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleToggleMiniRecorder),
@@ -146,6 +243,38 @@ class RecorderUIManager: ObservableObject {
             object: nil
         )
     }
+
+    #if SILOQUY_REDESIGN
+    @objc private func handleInputLoss() {
+        // Never treat a disconnected microphone as an instruction to paste.
+        // Block key-up and menu actions while cancellation is queued.
+        guard !isCancelling, let engine,
+              engine.recordingState == .recording || engine.recordingState == .starting else { return }
+        if let check = pendingLocaleCheck {
+            pendingLocaleCheck = nil
+            engine.endLocaleCheck(check)
+            NotificationManager.shared.showNotification(title: "Microphone disconnected.", type: .warning)
+            return
+        }
+        isCancelling = true
+        let audio = engine.recordedFile
+        Task {
+            defer { isCancelling = false }
+            await engine.cancelRecording()
+            await dismissMiniRecorder()
+            let canRecover = DevRetentionPolicy.current != .history(minutes: 0)
+                && audio.map { FileManager.default.fileExists(atPath: $0.path) } == true
+            NotificationManager.shared.showNotification(
+                title: "Microphone disconnected. Nothing was pasted.",
+                type: .warning,
+                duration: 8,
+                actionButton: canRecover ? ("Open History", { [weak menuBarManager] in
+                    menuBarManager?.openMainWindowAndNavigate(to: "History")
+                }) : nil
+            )
+        }
+    }
+    #endif
 
     @objc public func handleToggleMiniRecorder() {
         logger.notice("handleToggleMiniRecorder: .toggleMiniRecorder notification received")

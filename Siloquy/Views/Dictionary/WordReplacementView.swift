@@ -60,6 +60,24 @@ struct WordReplacementView: View {
     
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
+            #if SILOQUY_REDESIGN
+            Text("Replacements apply before refinement or translation. Separate alternate spellings with commas.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 12) {
+                TextField("What Siloquy hears", text: $originalWord)
+                Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                TextField("What to write", text: $replacementWord)
+                    .onSubmit { addReplacement() }
+                Button("Add", action: addReplacement)
+                    .disabled(originalWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                              || replacementWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("Add replacement")
+            }
+            .textFieldStyle(.roundedBorder)
+            .controlSize(.large)
+            #else
             GroupBox {
                 Label {
                     Text("Define word replacements to automatically replace specific words or phrases")
@@ -106,6 +124,7 @@ struct WordReplacementView: View {
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: shouldShowAddButton)
+            #endif
 
             if !wordReplacements.isEmpty {
                 VStack(spacing: 0) {
@@ -154,9 +173,10 @@ struct WordReplacementView: View {
 
                     Divider()
 
+                    let replacements = sortedReplacements
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            ForEach(sortedReplacements) { replacement in
+                            ForEach(replacements) { replacement in
                                 ReplacementRow(
                                     original: replacement.originalText,
                                     replacement: replacement.replacementText,
@@ -164,13 +184,15 @@ struct WordReplacementView: View {
                                     onEdit: { editingReplacement = replacement }
                                 )
 
-                                if replacement.id != sortedReplacements.last?.id {
+                                if replacement.id != replacements.last?.id {
                                     Divider()
                                 }
                             }
                         }
                     }
+                    #if !SILOQUY_REDESIGN
                     .frame(maxHeight: 300)
+                    #endif
                 }
                 .padding(.top, 4)
             }
@@ -332,6 +354,7 @@ struct ReplacementRow: View {
                     }
                     .buttonStyle(.borderless)
                     .help("Edit replacement")
+                    .accessibilityLabel("Edit replacement for \(original)")
                     .onHover { hover in
                         withAnimation(.easeInOut(duration: 0.2)) {
                             isEditHovered = hover
@@ -346,6 +369,7 @@ struct ReplacementRow: View {
                     }
                     .buttonStyle(.borderless)
                     .help("Remove replacement")
+                    .accessibilityLabel("Remove replacement for \(original)")
                     .onHover { hover in
                         withAnimation(.easeInOut(duration: 0.2)) {
                             isDeleteHovered = hover

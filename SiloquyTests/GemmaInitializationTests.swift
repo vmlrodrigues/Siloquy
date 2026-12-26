@@ -156,6 +156,43 @@ struct GemmaInitializationTests {
         #expect(f.service.downloadStates[GemmaService.catalog[0].id] == .notDownloaded)
     }
 
+    @Test func missingModelInvalidatesBothDownloadAndWarmState() async throws {
+        let f = try Fixture()
+        defer { f.cleanUp() }
+        let model = GemmaService.catalog[0]
+        let warmup = Task { await f.service.initializeEngine() }
+        await f.loader.waitForCall(1)
+        await f.loader.finish(1)
+        await warmup.value
+        #expect(f.service.engineState == .ready)
+        try FileManager.default.removeItem(at: f.service.modelPath(for: model))
+        f.service.refreshDownloadStates()
+        #expect(f.service.downloadStates[model.id] == .notDownloaded)
+        #expect(f.service.engineState == .notReady)
+    }
+
+    @Test func devImportsAndDeletesLeaveSharedModelsAlone() throws {
+        let f = try Fixture()
+        defer { f.cleanUp() }
+        let local = f.directory.appendingPathComponent("dev", isDirectory: true)
+        let service = GemmaService(defaults: f.defaults, modelDirectory: local,
+                                   readOnlyModelDirectory: f.directory, automaticallyInitialize: false)
+        // Use the unselected model to avoid invoking the native engine.
+        let model = GemmaService.catalog[1]
+        let shared = f.directory.appendingPathComponent(model.filename)
+        let source = f.directory.appendingPathComponent("import")
+        try Data("Dev".utf8).write(to: source)
+        #expect(service.modelPath(for: model) == shared)
+        service.importModel(from: source, as: model)
+        #expect(service.modelPath(for: model) == local.appendingPathComponent(model.filename))
+        #expect(try Data(contentsOf: shared) == Data("fixture".utf8))
+        service.deleteModel(model)
+        service.deleteModel(model)
+        #expect(try Data(contentsOf: shared) == Data("fixture".utf8))
+        #expect(service.modelPath(for: model) == shared)
+        #expect(service.downloadStates[model.id] == .downloaded)
+    }
+
     @Test func overlappingEnhancementsAreRejectedDuringWarmup() async throws {
         let f = try Fixture()
         defer { f.cleanUp() }

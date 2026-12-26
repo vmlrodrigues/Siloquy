@@ -1,6 +1,14 @@
 import Foundation
 
 enum AppDefaults {
+    static var detectsSpeech: Bool {
+        #if SILOQUY_REDESIGN
+        true
+        #else
+        UserDefaults.standard.bool(forKey: "IsVADEnabled")
+        #endif
+    }
+
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
             // Onboarding & General
@@ -10,7 +18,6 @@ enum AppDefaults {
             // Clipboard
             "restoreClipboardAfterPaste": true,
             "clipboardRestoreDelay": 2.0,
-            "useAppleScriptPaste": false,
 
             // Audio & Media
             "isSystemMuteEnabled": true,
@@ -39,7 +46,6 @@ enum AppDefaults {
 
             // UI & Behavior
             "IsMenuBarOnly": false,
-            "powerModePersistConfig": false,
             // Shortcuts
             "isMiddleClickToggleEnabled": false,
             "middleClickActivationDelay": 200,
@@ -56,6 +62,5 @@ enum AppDefaults {
         ])
 
         PunctuationCleanupMode.migrateLegacyUserDefaultIfNeeded()
-        PasteMethod.migrateLegacyUserDefaultIfNeeded()
     }
 }

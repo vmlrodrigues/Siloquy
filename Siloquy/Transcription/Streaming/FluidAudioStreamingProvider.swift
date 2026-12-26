@@ -78,7 +78,11 @@ final class FluidAudioStreamingProvider: StreamingTranscriptionProvider {
         transcriptionTask = nil
 
         // Run a clean final ASR pass on the unconfirmed audio portion.
-        let remainingText = await transcribeRemainingAudio() ?? ""
+        #if SILOQUY_REDESIGN
+        let remainingText = try await transcribeRemainingAudio() ?? ""
+        #else
+        let remainingText = (try? await transcribeRemainingAudio()) ?? ""
+        #endif
         eventsContinuation?.yield(.committed(text: remainingText))
     }
 
@@ -183,7 +187,12 @@ final class FluidAudioStreamingProvider: StreamingTranscriptionProvider {
 
             if !agreementResult.newlyConfirmedText.isEmpty {
                 let normalizedConfirmed = TextNormalizer.shared.normalizeSentence(agreementResult.newlyConfirmedText)
+                #if SILOQUY_REDESIGN
+                // A queued confirmation must never acknowledge the final pass.
+                eventsContinuation?.yield(.confirmed(text: normalizedConfirmed))
+                #else
                 eventsContinuation?.yield(.committed(text: normalizedConfirmed))
+                #endif
             }
             if !agreementResult.fullText.isEmpty {
                 eventsContinuation?.yield(.partial(text: agreementResult.fullText))
@@ -210,8 +219,8 @@ final class FluidAudioStreamingProvider: StreamingTranscriptionProvider {
     }
 
     // Final transcription of audio after the last confirmed word.
-    private func transcribeRemainingAudio() async -> String? {
-        guard let asrManager else { return nil }
+    private func transcribeRemainingAudio() async throws -> String? {
+        guard let asrManager else { throw StreamingTranscriptionError.notConnected }
 
         let seekTime = agreementEngine.hypothesisStartTime > 0
             ? agreementEngine.hypothesisStartTime
@@ -247,7 +256,7 @@ final class FluidAudioStreamingProvider: StreamingTranscriptionProvider {
             return TextNormalizer.shared.normalizeSentence(text)
         } catch {
             logger.error("Final transcription failed: \(error.localizedDescription, privacy: .public)")
-            return nil
+            throw error
         }
     }
 

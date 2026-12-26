@@ -15,10 +15,21 @@ struct CopyIconButton: View {
         }
         .buttonStyle(.plain)
         .help("Copy to clipboard")
+        #if SILOQUY_REDESIGN
+        .onChange(of: textToCopy) { _, _ in copied = false }
+        #endif
     }
 
     private func copy() {
+        #if SILOQUY_REDESIGN
+        guard ClipboardManager.copyToClipboard(textToCopy) else {
+            copied = false
+            NotificationManager.shared.showNotification(title: "Couldn’t copy the text", type: .error)
+            return
+        }
+        #else
         let _ = ClipboardManager.copyToClipboard(textToCopy)
+        #endif
         withAnimation { copied = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             withAnimation { copied = false }

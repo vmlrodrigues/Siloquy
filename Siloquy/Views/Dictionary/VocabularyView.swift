@@ -44,6 +44,20 @@ struct VocabularyView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
+            #if SILOQUY_REDESIGN
+            Text("Help Siloquy spell names and specialist terms when refining your words. Separate entries with commas.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 12) {
+                TextField("Preferred spelling", text: $newWord)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { addWords() }
+                Button("Add", action: addWords)
+                    .disabled(newWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("Add to vocabulary")
+            }
+            .controlSize(.large)
+            #else
             GroupBox {
                 Label {
                     Text("Add words to help Siloquy recognize them properly. (Requires AI enhancement)")
@@ -75,6 +89,7 @@ struct VocabularyView: View {
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: shouldShowAddButton)
+            #endif
 
             if !vocabularyWords.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
@@ -102,7 +117,9 @@ struct VocabularyView: View {
                         }
                         .padding(.vertical, 4)
                     }
+                    #if !SILOQUY_REDESIGN
                     .frame(maxHeight: 200)
+                    #endif
                 }
                 .padding(.top, 4)
             }
@@ -160,6 +177,7 @@ struct VocabularyWordView: View {
             }
             .buttonStyle(.borderless)
             .help("Remove word")
+            .accessibilityLabel("Remove \(item.word) from vocabulary")
             .onHover { hover in
                 withAnimation(.easeInOut(duration: 0.2)) {
                     isDeleteHovered = hover

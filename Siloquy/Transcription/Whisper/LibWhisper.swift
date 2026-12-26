@@ -35,8 +35,11 @@ actor WhisperContext {
         let maxThreads = max(1, min(8, cpuCount() - 2))
         var params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
         
-        // Read language directly from UserDefaults
+        #if SILOQUY_REDESIGN
+        let selectedLanguage = SpeechRequest.selectedLanguage ?? "auto"
+        #else
         let selectedLanguage = UserDefaults.standard.string(forKey: "SelectedLanguage") ?? "auto"
+        #endif
         let selectedLanguageID = selectedLanguage == "auto"
             ? -1 : selectedLanguage.withCString { whisper_lang_id($0) }
         let explicitLanguageCode: String?
@@ -84,7 +87,7 @@ actor WhisperContext {
         whisper_reset_timings(context)
         
         // Configure VAD if enabled by user and model is available
-        let isVADEnabled = UserDefaults.standard.bool(forKey: "IsVADEnabled")
+        let isVADEnabled = AppDefaults.detectsSpeech
         if isVADEnabled, let vadModelPath = self.vadModelPath {
             params.vad = true
             params.vad_model_path = (vadModelPath as NSString).utf8String

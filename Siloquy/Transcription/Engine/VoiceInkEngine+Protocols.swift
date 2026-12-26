@@ -4,19 +4,17 @@ import Foundation
 
 extension VoiceInkEngine: RecorderStateProvider {}
 
-// MARK: - PowerModeStateProvider
+/// The model operations needed when switching dictation languages.
+@MainActor
+protocol DictationModelProvider: AnyObject {
+    var currentTranscriptionModel: (any TranscriptionModel)? { get }
+    func setDefaultTranscriptionModel(_ model: any TranscriptionModel)
+    func cleanupModelResources() async
+}
 
-extension VoiceInkEngine: PowerModeStateProvider {
+extension VoiceInkEngine: DictationModelProvider {
     var currentTranscriptionModel: (any TranscriptionModel)? {
         transcriptionModelManager.currentTranscriptionModel
-    }
-
-    var allAvailableModels: [any TranscriptionModel] {
-        transcriptionModelManager.allAvailableModels
-    }
-
-    var availableModels: [WhisperModelFile] {
-        whisperModelManager.availableModels
     }
 
     func setDefaultTranscriptionModel(_ model: any TranscriptionModel) {
@@ -25,9 +23,5 @@ extension VoiceInkEngine: PowerModeStateProvider {
 
     func cleanupModelResources() async {
         await cleanupResources()
-    }
-
-    func loadModel(_ model: WhisperModelFile) async throws {
-        try await whisperModelManager.loadModel(model)
     }
 }

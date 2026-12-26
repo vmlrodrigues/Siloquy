@@ -10,20 +10,87 @@ struct MenuBarView: View {
     @EnvironmentObject var menuBarManager: MenuBarManager
     @EnvironmentObject var updaterViewModel: UpdaterViewModel
     @EnvironmentObject var enhancementService: AIEnhancementService
+    #if !SILOQUY_REDESIGN
     @EnvironmentObject var aiService: AIService
+    #endif
     @ObservedObject var audioDeviceManager = AudioDeviceManager.shared
+    #if SILOQUY_REDESIGN
+    @ObservedObject private var shortcuts = DevShortcutHints.shared
+    @ObservedObject private var languages = DictationLanguageManager.shared
+    @ObservedObject private var files = AudioTranscriptionManager.shared
+    #endif
+    #if !LOCAL_BUILD
     @State private var launchAtLoginEnabled = LaunchAtLogin.isEnabled
-    @State private var menuRefreshTrigger = false
-    @State private var isHovered = false
+    #endif
     
+    #if SILOQUY_REDESIGN
+    private var recorderAction: String {
+        switch engine.recordingState {
+        case .idle: "Start dictation"
+        case .recording: "Stop dictation"
+        case .starting: "Starting microphone…"
+        case .transcribing: "Transcribing…"
+        case .enhancing: "Enhancing…"
+        case .busy: "Working…"
+        }
+    }
+    #endif
+
+    #if SILOQUY_REDESIGN
+    private let retryTitle = ShortcutAction.retryLastTranscription.displayName
+    private let copyTitle = ShortcutAction.copyLastTranscription.displayName
+    private let settingsTitle = "Settings…"
+    #else
+    private let retryTitle = "Retry Last Transcription"
+    private let copyTitle = "Copy Last Transcription"
+    private let settingsTitle = "Settings"
+    #endif
+
     var body: some View {
         VStack {
+            #if SILOQUY_REDESIGN
+            Button(recorderAction) { recorderUIManager.handleToggleMiniRecorder() }
+                .disabled(engine.recordingState != .recording &&
+                          (engine.recordingState != .idle || files.isProcessingAudio || languages.isPreparingOffline))
+            Button("Open \(AppContainer.displayName)") { menuBarManager.openMainWindowAndNavigate(to: "Home") }
+            if shortcuts.needsAccessReview {
+                Divider()
+                Text("Shortcuts and automatic paste are off")
+                Button("Review permissions…") {
+                    menuBarManager.openMainWindowAndNavigate(to: ViewType.permissions.rawValue)
+                }
+                Button("Keep using manual copy") { shortcuts.keepManualCopy() }
+            }
+            #else
             Button("Toggle Recorder") {
                 recorderUIManager.handleToggleMiniRecorder()
             }
+            #endif
 
             Divider()
 
+            #if SILOQUY_REDESIGN
+            Menu("Dictation language · \(languages.current.nativeName)") {
+                ForEach(languages.enabled) { language in
+                    Button {
+                        languages.select(language)
+                    } label: {
+                        if languages.current == language && languages.isReady(language) &&
+                            languages.model(for: language)?.name == transcriptionModelManager.currentTranscriptionModel?.name {
+                            Label(language.nativeName, systemImage: "checkmark")
+                        } else {
+                            Text(language.nativeName)
+                        }
+                    }
+                    .disabled(!languages.isReady(language) || engine.recordingState != .idle ||
+                              files.isProcessingAudio || languages.isPreparingOffline)
+                }
+                Divider()
+                Button("Manage languages…") {
+                    menuBarManager.openMainWindowAndNavigate(to: "Languages")
+                }
+            }
+            #else
             Menu {
                 ForEach(transcriptionModelManager.usableModels, id: \.id) { model in
                     Button {
@@ -53,10 +120,19 @@ struct MenuBarView: View {
                 }
             }
             
+            #endif
+
             Divider()
             
+            #if SILOQUY_REDESIGN
+            DevOutputMenu(inMenuBar: true, openLanguages: {
+                menuBarManager.openMainWindowAndNavigate(to: "Languages")
+            }, manageWritingTools: {
+                menuBarManager.openMainWindowAndNavigate(to: "Enhancement")
+            })
+            #else
             Toggle("AI Enhancement", isOn: $enhancementService.isEnhancementEnabled)
-            
+
             Menu {
                 ForEach(enhancementService.allPrompts) { prompt in
                     Button {
@@ -134,7 +210,11 @@ struct MenuBarView: View {
             }
             
             LanguageSelectionView(transcriptionModelManager: transcriptionModelManager, displayMode: .menuItem, whisperPrompt: whisperModelManager.whisperPrompt)
+            #endif
 
+            #if SILOQUY_REDESIGN
+            DevMicrophoneMenu()
+            #else
             Menu {
                 ForEach(audioDeviceManager.availableDevices, id: \.id) { device in
                     Button {
@@ -161,38 +241,10 @@ struct MenuBarView: View {
                 }
             }
 
-            Menu("Additional") {
-                Button {
-                    enhancementService.useClipboardContext.toggle()
-                    menuRefreshTrigger.toggle()
-                } label: {
-                    HStack {
-                        Text("Clipboard Context")
-                        Spacer()
-                        if enhancementService.useClipboardContext {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
-
-                Button {
-                    enhancementService.useScreenCaptureContext.toggle()
-                    menuRefreshTrigger.toggle()
-                } label: {
-                    HStack {
-                        Text("Context Awareness")
-                        Spacer()
-                        if enhancementService.useScreenCaptureContext {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
-            }
-            .id("additional-menu-\(menuRefreshTrigger)")
-            
+            #endif
             Divider()
 
-            Button("Retry Last Transcription") {
+            Button(retryTitle) {
                 LastTranscriptionService.retryLastTranscription(
                     from: engine.modelContext,
                     transcriptionModelManager: transcriptionModelManager,
@@ -201,21 +253,34 @@ struct MenuBarView: View {
                 )
             }
 
-            Button("Copy Last Transcription") {
+            Button(copyTitle) {
                 LastTranscriptionService.copyLastTranscription(from: engine.modelContext)
             }
+            #if SILOQUY_REDESIGN
+            .keyboardShortcut(ShortcutStore.hasOverride(for: .copyLastTranscription) ? nil : KeyboardShortcut("c", modifiers: [.command, .shift]))
+            #else
             .keyboardShortcut("c", modifiers: [.command, .shift])
+            #endif
             
             Button("History") {
+                #if SILOQUY_REDESIGN
+                menuBarManager.openMainWindowAndNavigate(to: "History")
+                #else
                 menuBarManager.openHistoryWindow()
+                #endif
             }
+            #if SILOQUY_REDESIGN
+            .keyboardShortcut(ShortcutStore.hasOverride(for: .openHistoryWindow) ? nil : KeyboardShortcut("h", modifiers: [.command, .shift]))
+            #else
             .keyboardShortcut("h", modifiers: [.command, .shift])
+            #endif
             
-            Button("Settings") {
+            Button(settingsTitle) {
                 menuBarManager.openMainWindowAndNavigate(to: "Settings")
             }
             .keyboardShortcut(",", modifiers: .command)
             
+            #if !LOCAL_BUILD
             Button(menuBarManager.isMenuBarOnly ? "Show Dock Icon" : "Hide Dock Icon") {
                 menuBarManager.toggleMenuBarOnly()
             }
@@ -232,10 +297,21 @@ struct MenuBarView: View {
                 updaterViewModel.checkForUpdates()
             }
             .disabled(!updaterViewModel.canCheckForUpdates)
+            #endif
             
+            #if SILOQUY_REDESIGN
+            Menu("Help and Support") {
+                Link("Getting started", destination: SiloquyGuide.install.url)
+                Link("Keyboard shortcuts", destination: SiloquyGuide.shortcuts.url)
+                Link("Writing tools", destination: SiloquyGuide.writingTools.url)
+                Divider()
+                Button("Contact support", action: EmailSupport.openSupportEmail)
+            }
+            #else
             Button("Help and Support") {
                 EmailSupport.openSupportEmail()
             }
+            #endif
             
             Divider()
 

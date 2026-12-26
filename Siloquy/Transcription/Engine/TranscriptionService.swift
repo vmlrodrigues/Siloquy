@@ -1,5 +1,17 @@
 import Foundation
 
+#if SILOQUY_REDESIGN
+/// A retry can use a different model and locale than Home. Carry that
+/// override through async model loading without changing global preferences.
+enum SpeechRequest {
+    @TaskLocal static var languageCode: String?
+
+    static var selectedLanguage: String? {
+        languageCode ?? UserDefaults.standard.string(forKey: "SelectedLanguage")
+    }
+}
+#endif
+
 struct TranscriptionResult {
     let text: String
     /// The explicit language code used for this result, when the service can confirm it.

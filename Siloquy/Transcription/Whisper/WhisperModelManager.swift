@@ -57,6 +57,12 @@ private class TaskDelegate: NSObject, URLSessionTaskDelegate {
 class WhisperModelManager: ObservableObject {
     @Published var availableModels: [WhisperModelFile] = []
     @Published var downloadProgress: [String: Double] = [:]
+    #if SILOQUY_REDESIGN
+    @Published private(set) var downloadErrors: [String: String] = [:]
+    @Published private(set) var needsRepair: Set<String> = []
+    private var invalidFiles: [String: Date] = [:]
+    private var progressIDs: [String: UUID] = [:]
+    #endif
     @Published var whisperContext: WhisperContext?
     @Published var isModelLoaded = false
     @Published var loadedWhisperModel: WhisperModelFile?
@@ -77,6 +83,12 @@ class WhisperModelManager: ObservableObject {
 
     init(modelsDirectory: URL) {
         self.modelsDirectory = modelsDirectory
+        #if SILOQUY_REDESIGN
+        if let data = try? Data(contentsOf: failureRecord),
+           let failures = try? PropertyListDecoder().decode([String: Date].self, from: data) {
+            invalidFiles = failures
+        }
+        #endif
     }
 
     // MARK: - Model Directory Management
@@ -90,6 +102,25 @@ class WhisperModelManager: ObservableObject {
     }
 
     func loadAvailableModels() {
+        #if SILOQUY_REDESIGN
+        let models = TranscriptionModelRegistry.appModels.compactMap { $0 as? WhisperModel }
+        var repairs = needsRepair
+        var available = [WhisperModelFile]()
+        for model in models {
+            let url = modelsDirectory.appendingPathComponent(model.filename)
+            let present = FileManager.default.fileExists(atPath: url.path)
+            let previous = availableModels.first { $0.url == url }
+            guard present, Self.isValidModel(at: url, model: model),
+                  !failedToLoad(model.name, at: url) else {
+                if present || previous != nil { repairs.insert(model.name) }
+                continue
+            }
+            repairs.remove(model.name)
+            available.append(previous ?? WhisperModelFile(name: model.name, url: url))
+        }
+        if availableModels.map(\.url) != available.map(\.url) { availableModels = available }
+        if repairs != needsRepair { needsRepair = repairs }
+        #else
         do {
             let fileURLs = try FileManager.default.contentsOfDirectory(at: modelsDirectory, includingPropertiesForKeys: nil)
             availableModels = fileURLs.compactMap { url in
@@ -99,7 +130,64 @@ class WhisperModelManager: ObservableObject {
         } catch {
             logError("Error loading available models", error)
         }
+        #endif
     }
+
+    #if SILOQUY_REDESIGN
+    // Keep the failure with this installation. Relaunching cannot turn a
+    // rejected model into a working one, but replacing its file can.
+    private var failureRecord: URL { modelsDirectory.appendingPathComponent("RejectedModels.plist") }
+
+    private func saveFailures() {
+        guard let data = try? PropertyListEncoder().encode(invalidFiles) else { return }
+        try? data.write(to: failureRecord, options: .atomic)
+    }
+
+    /// Fast checks before each use. The real loader still verifies the model
+    /// after a download and can reject an intact header with damaged weights.
+    nonisolated static func isValidModel(at url: URL, model: WhisperModel) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              values.isRegularFile == true, let count = values.fileSize,
+              // Published sizes are rounded. Reject incomplete models before
+              // asking the C++ library to allocate memory for them.
+              Int64(count) >= model.estimatedBytes * 99 / 100,
+              let file = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? file.close() }
+        // GGML_FILE_MAGIC, little-endian.
+        return (try? file.read(upToCount: 4)) == Data([0x6c, 0x6d, 0x67, 0x67])
+    }
+
+    private func failedToLoad(_ name: String, at url: URL) -> Bool {
+        guard let failed = invalidFiles[name] else { return false }
+        return (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate == failed
+    }
+
+    func isUsable(_ name: String) -> Bool {
+        availableModels.contains { $0.name == name } && !needsRepair.contains(name)
+    }
+
+    func markForRepair(_ name: String) {
+        guard let file = availableModels.first(where: { $0.name == name }) else { return }
+        invalidFiles[name] = (try? file.url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        saveFailures()
+        needsRepair.insert(name)
+        availableModels.removeAll { $0.name == name }
+        onModelsChanged?()
+    }
+
+    func verifyInstalledModel(_ model: WhisperModel) async throws {
+        let file = modelsDirectory.appendingPathComponent(model.filename)
+        do {
+            guard Self.isValidModel(at: file, model: model) else { throw VoiceInkEngineError.modelLoadFailed }
+            let context = try await WhisperContext.createContext(path: file.path)
+            await context.releaseResources()
+        } catch {
+            try Task.checkCancellation()
+            markForRepair(model.name)
+            throw error
+        }
+    }
+    #endif
 
     // MARK: - Model Loading
 
@@ -112,12 +200,19 @@ class WhisperModelManager: ObservableObject {
         do {
             whisperContext = try await WhisperContext.createContext(path: model.url.path)
 
+            #if SILOQUY_REDESIGN
+            let currentPrompt = WhisperPrompt.builtInPrompt(for: SpeechRequest.selectedLanguage)
+            #else
             let currentPrompt = UserDefaults.standard.string(forKey: "TranscriptionPrompt") ?? whisperPrompt.transcriptionPrompt
+            #endif
             await whisperContext?.setPrompt(currentPrompt)
 
             isModelLoaded = true
             loadedWhisperModel = model
         } catch {
+            #if SILOQUY_REDESIGN
+            markForRepair(model.name)
+            #endif
             throw VoiceInkEngineError.modelLoadFailed
         }
     }
@@ -194,6 +289,13 @@ class WhisperModelManager: ObservableObject {
 
     func downloadModel(_ model: WhisperModel) async {
         guard let url = URL(string: model.downloadURL) else { return }
+        #if SILOQUY_REDESIGN
+        // Several languages can share a download, even across setup and Languages.
+        let key = model.name + "_main"
+        guard downloadProgress[key] == nil else { return }
+        downloadErrors[model.name] = nil
+        downloadProgress[key] = 0
+        #endif
         await performModelDownload(model, url)
     }
 
@@ -206,6 +308,11 @@ class WhisperModelManager: ObservableObject {
                 whisperModel = try await downloadAndSetupCoreMLModel(for: whisperModel, from: coreMLURL)
             }
 
+            #if SILOQUY_REDESIGN
+            if invalidFiles.removeValue(forKey: model.name) != nil { saveFailures() }
+            needsRepair.remove(model.name)
+            availableModels.removeAll { $0.name == model.name }
+            #endif
             availableModels.append(whisperModel)
             self.downloadProgress.removeValue(forKey: model.name + "_main")
 
@@ -221,10 +328,36 @@ class WhisperModelManager: ObservableObject {
 
     private func downloadMainModel(_ model: WhisperModel, from url: URL) async throws -> WhisperModelFile {
         let progressKeyMain = model.name + "_main"
+        #if SILOQUY_REDESIGN
+        let request = UUID()
+        progressIDs[model.name] = request
+        defer { progressIDs[model.name] = nil }
+        let progress = DevWhisperProgress { [weak self] value in
+            guard let self, self.progressIDs[model.name] == request else { return }
+            self.downloadProgress[progressKeyMain] = value
+        }
+        try DevSpeechPreparation.checkSpace(for: model.estimatedBytes * 2, at: modelsDirectory)
+        let (staging, response) = try await URLSession.shared.download(from: url, delegate: progress)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        guard let response = response as? HTTPURLResponse, response.statusCode == 200,
+              Self.isValidModel(at: staging, model: model) else { throw URLError(.cannotDecodeContentData) }
+        // Never overwrite the previous model, or follow a link to a shared
+        // model, until the replacement can actually be opened.
+        let context = try await WhisperContext.createContext(path: staging.path)
+        await context.releaseResources()
+        try Task.checkCancellation()
+        let destinationURL = modelsDirectory.appendingPathComponent(model.filename)
+        if FileManager.default.fileExists(atPath: destinationURL.path) {
+            _ = try FileManager.default.replaceItemAt(destinationURL, withItemAt: staging)
+        } else {
+            try FileManager.default.moveItem(at: staging, to: destinationURL)
+        }
+        #else
         let data = try await downloadFileWithProgress(from: url, progressKey: progressKeyMain)
 
         let destinationURL = modelsDirectory.appendingPathComponent(model.filename)
         try data.write(to: destinationURL)
+        #endif
 
         return WhisperModelFile(name: model.name, url: destinationURL)
     }
@@ -288,6 +421,9 @@ class WhisperModelManager: ObservableObject {
     }
 
     private func handleModelDownloadError(_ model: WhisperModel, _ error: Error) {
+        #if SILOQUY_REDESIGN
+        downloadErrors[model.name] = Task.isCancelled ? nil : error.localizedDescription
+        #endif
         self.downloadProgress.removeValue(forKey: model.name + "_main")
         self.downloadProgress.removeValue(forKey: model.name + "_coreml")
     }
@@ -396,6 +532,25 @@ class WhisperModelManager: ObservableObject {
 // MARK: - WhisperModelProvider
 
 extension WhisperModelManager: WhisperModelProvider {}
+
+#if SILOQUY_REDESIGN
+private final class DevWhisperProgress: NSObject, URLSessionDownloadDelegate {
+    let report: @MainActor @Sendable (Double) -> Void
+
+    init(report: @escaping @MainActor @Sendable (Double) -> Void) { self.report = report }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didFinishDownloadingTo location: URL) {}
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        guard totalBytesExpectedToWrite > 0 else { return }
+        let percent = totalBytesWritten * 100 / totalBytesExpectedToWrite
+        guard percent > (totalBytesWritten - bytesWritten) * 100 / totalBytesExpectedToWrite else { return }
+        Task { @MainActor in report(Double(percent) / 100) }
+    }
+}
+#endif
 
 // MARK: - Download Progress View
 

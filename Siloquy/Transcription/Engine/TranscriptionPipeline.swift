@@ -3,16 +3,78 @@ import SwiftData
 import os
 
 /// Handles the full post-recording pipeline:
-/// transcribe → filter → format → word-replace → prompt-detect → AI enhance → start paste + dismiss → save
+/// transcribe → filter → format → word-replace → AI enhance → start paste + dismiss → save
 @MainActor
 class TranscriptionPipeline {
     private let modelContext: ModelContext
     private let serviceRegistry: TranscriptionServiceRegistry
     private let enhancementService: AIEnhancementService?
+    #if !SILOQUY_REDESIGN
     private let promptDetectionService = PromptDetectionService()
+    #endif
     private let logger = Logger(subsystem: "com.victorrodrigues.siloquy", category: "TranscriptionPipeline")
 
     var licenseViewModel: LicenseViewModel
+
+    #if SILOQUY_REDESIGN
+    // Keep delivery separate from recognition. Tests exercise the complete
+    // pipeline without touching the clipboard or showing a notification.
+    var deliver: (String, () -> Bool) async -> CursorPaster.PasteResult = { text, shouldCancel in
+        let result = await CursorPaster.deliverDictation(text, shouldCancel: shouldCancel)
+        SoundManager.shared.playStopSound()
+        return result
+    }
+    enum RefinementFailure {
+        case missingModel, failed
+
+        var message: String {
+            switch self {
+            case .missingModel: "Kept your original wording. Download Gemma in Settings → Writing tools."
+            case .failed: "Refinement failed. Kept your original wording."
+            }
+        }
+    }
+    // The notification window holds one message. Keep the reason for raw
+    // output with the action, including when a History save failed.
+    enum DeliveryNotice: Equatable {
+        case warning(String)
+        case copy(text: String, title: String, rawFallback: Bool)
+        case unsaved(text: String, title: String, rawFallback: Bool)
+    }
+    var reportDelivery: (DeliveryNotice) -> Void = { notice in
+        switch notice {
+        case .warning(let title):
+            NotificationManager.shared.showNotification(title: title, type: .warning, duration: 6)
+        case let .copy(text, title, raw):
+            CursorPaster.offerManualCopy(text, reason: title, rawFallback: raw)
+        case let .unsaved(text, title, raw):
+            Task { @MainActor in
+                UnsavedDictation.offer(text, title: title, copyLabel: raw ? "Copy original" : "Copy")
+            }
+        }
+    }
+    var reportRecognitionFailure: (Transcription, String) -> Void = { item, message in
+        let retained = item.hasRecoverableRecording && DevRetentionPolicy.current != .history(minutes: 0)
+        func open(_ destination: String) {
+            _ = WindowManager.shared.showMainWindow()
+            NotificationCenter.default.post(name: .navigateToDestination, object: nil,
+                                            userInfo: ["destination": destination])
+        }
+        NotificationManager.shared.showNotification(
+            title: message, type: .error, duration: 10,
+            actionButton: ("Languages", { open(WorkspaceTab.languages.rawValue) }),
+            secondaryButton: retained ? ("History", { open(ViewType.history.rawValue) }) : nil
+        )
+    }
+    var recoverTranslation: (TranslationRecovery, AIEnhancementService, Transcription?) -> Void = { recovery, service, savedItem in
+        SoundManager.shared.playStopSound()
+        recovery.offer(using: service, savedItem: savedItem)
+    }
+    var reportSilence: () -> Void = {
+        SoundManager.shared.playStopSound()
+        NotificationManager.shared.showNotification(title: "No speech detected. Nothing was pasted.", type: .warning)
+    }
+    #endif
 
     init(
         modelContext: ModelContext,
@@ -46,8 +108,24 @@ class TranscriptionPipeline {
         onDismiss: @escaping () async -> Void
     ) async {
         var finalPastedText: String?
+        #if SILOQUY_REDESIGN
+        var translationFailure: TranslationRecovery?
+        var recognitionFailure: String?
+        var refinementFailure: RefinementFailure?
+        var failedPaste: (text: String, copyText: String, reason: String)?
+        let sourceLanguage = transcription.dictationLanguageID.flatMap(DictationLanguage.named)
+        // Keep the chosen output fixed, regardless of what the user says.
+        let action = enhancementService?.output(for: .recording)
+        transcription.recordOutput(action)
+        // Immediate deletion deliberately starts detached. A previously saved
+        // entry disappearing during a suspension is a different situation.
+        let wasAttached = transcription.modelContext != nil
+        var removed: Bool {
+            transcription.isDeleted || (wasAttached && transcription.modelContext == nil)
+        }
+        #else
+        let sourceLanguage: DictationLanguage? = nil
         var promptDetectionResult: PromptDetectionService.PromptDetectionResult?
-        var didInsertSessionMetric = false
 
         func restorePromptDetectionSettingsIfNeeded() async {
             if let result = promptDetectionResult,
@@ -56,16 +134,14 @@ class TranscriptionPipeline {
                 await promptDetectionService.restoreOriginalSettings(result, to: enhancementService)
             }
         }
-
-        func restorePromptDetectionSettingsAndDismiss(afterRestore: () -> Void = {}) async {
-            await restorePromptDetectionSettingsIfNeeded()
-            afterRestore()
-            await onDismiss()
-        }
+        #endif
+        var didInsertSessionMetric = false
 
         func finishCanceledTranscription() async {
             await onCancel()
+            #if !SILOQUY_REDESIGN
             await restorePromptDetectionSettingsIfNeeded()
+            #endif
 
             let canceledDuration: TimeInterval?
             if transcription.duration > 0 {
@@ -100,7 +176,7 @@ class TranscriptionPipeline {
             } else {
                 result = try await serviceRegistry.transcribeWithLanguage(audioURL: audioURL, model: model)
             }
-            var text = TranscriptionOutputFilter.filter(result.text)
+            var text = TranscriptionOutputFilter.filter(result.text, languageCode: result.languageCode)
             let transcriptionDuration = Date().timeIntervalSince(transcriptionStart)
 
             if shouldCancel() { await finishCanceledTranscription(); return }
@@ -116,12 +192,39 @@ class TranscriptionPipeline {
 
             let actualDuration = await AudioFileMetadata.duration(for: audioURL)
 
+            #if SILOQUY_REDESIGN
+            guard !removed else { await onDismiss(); return }
+            if shouldCancel() { await finishCanceledTranscription(); return }
+            #endif
             transcription.text = cleanedText
             transcription.duration = actualDuration
             transcription.transcriptionModelName = model.displayName
             transcription.transcriptionDuration = transcriptionDuration
             finalPastedText = cleanedText
 
+            #if SILOQUY_REDESIGN
+            guard !cleanedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                transcription.transcriptionStatus = TranscriptionStatus.completed.rawValue
+                await onDismiss()
+                guard !removed, !shouldCancel() else { return }
+                saveTranscriptionAndPostCompletion()
+                reportSilence()
+                return
+            }
+            let textForAI = text
+            let shouldEnhance = action != nil
+            translationFailure = TranslationRecovery(
+                requested: shouldEnhance, original: cleanedText, input: textForAI,
+                action: action, sourceLanguage: sourceLanguage, languageCode: result.languageCode
+            )
+            if translationFailure != nil {
+                // Translation is an explicit destination language. Only a successful
+                // translation can provide the text to insert automatically.
+                finalPastedText = nil
+            } else if shouldEnhance {
+                refinementFailure = .missingModel
+            }
+            #else
             if let enhancementService, enhancementService.isConfigured {
                 let detectionResult = promptDetectionService.analyzeText(text, with: enhancementService)
                 promptDetectionResult = detectionResult
@@ -133,46 +236,63 @@ class TranscriptionPipeline {
             let shortEnhancementWordThreshold = savedThreshold > 0 ? savedThreshold : 3
             let shouldSkipEnhancement = isSkipShortEnhancementEnabled && WordCounter.count(in: text) <= shortEnhancementWordThreshold && !(promptDetectionResult?.shouldEnableAI == true)
 
-            if let enhancementService,
-               enhancementService.isEnhancementEnabled,
-               enhancementService.isConfigured,
-               !shouldSkipEnhancement {
+            let shouldEnhance = enhancementService?.isEnhancementEnabled == true && !shouldSkipEnhancement
+            let action: CustomPrompt? = nil
+            let textForAI = promptDetectionResult?.processedText ?? text
+            #endif
+
+            if let enhancementService, shouldEnhance, enhancementService.isConfigured {
                 if shouldCancel() { await finishCanceledTranscription(); return }
 
                 onStateChange(.enhancing)
-                let textForAI = promptDetectionResult?.processedText ?? text
 
                 do {
                     let (enhancedText, enhancementDuration, promptName) = try await enhancementService.enhance(
-                        textForAI, transcriptionLanguageCode: result.languageCode
+                        textForAI, transcriptionLanguageCode: result.languageCode, prompt: action,
+                        sourceLanguage: sourceLanguage
                     )
+                    #if SILOQUY_REDESIGN
+                    guard !removed else { await onDismiss(); return }
+                    translationFailure = nil
+                    refinementFailure = nil
+                    #endif
                     transcription.enhancedText = enhancedText
                     transcription.aiEnhancementModelName = enhancementService.getAIService()?.currentModel
                     transcription.promptName = promptName
                     transcription.enhancementDuration = enhancementDuration
-                    transcription.aiRequestSystemMessage = enhancementService.lastSystemMessageSent
-                    transcription.aiRequestUserMessage = enhancementService.lastUserMessageSent
                     finalPastedText = enhancedText
                 } catch {
+                    #if SILOQUY_REDESIGN
+                    guard !removed else { await onDismiss(); return }
+                    if translationFailure == nil { refinementFailure = .failed }
+                    #else
                     let errorDescription = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                     transcription.enhancedText = "Enhancement failed: \(errorDescription)"
-                    let shortReason = String(errorDescription.prefix(80))
-                    await MainActor.run {
-                        NotificationManager.shared.showNotification(
-                            title: "Enhancement failed: \(shortReason)",
-                            type: .warning
-                        )
-                    }
+                    NotificationManager.shared.showNotification(
+                        title: "Enhancement failed: \(errorDescription.prefix(80))",
+                        type: .warning
+                    )
+                    #endif
                     if shouldCancel() { await finishCanceledTranscription(); return }
                 }
             }
 
             transcription.transcriptionStatus = TranscriptionStatus.completed.rawValue
         } catch {
+            #if SILOQUY_REDESIGN
+            guard !removed else { await onDismiss(); return }
+            #endif
             let errorDescription = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
 
+            #if SILOQUY_REDESIGN
+            recognitionFailure = "\(model.displayName) couldn’t transcribe this recording."
+            #endif
             if let nativeAppleError = error as? NativeAppleTranscriptionService.ServiceError,
                case .assetDownloadRequired = nativeAppleError {
+                await DictationLanguageManager.shared.refreshInstalledAppleLocales()
+                #if SILOQUY_REDESIGN
+                recognitionFailure = errorDescription
+                #else
                 await MainActor.run {
                     NotificationManager.shared.showNotification(
                         title: errorDescription,
@@ -180,13 +300,14 @@ class TranscriptionPipeline {
                         duration: 5.0
                     )
                 }
+                #endif
             }
 
             transcription.text = "Transcription Failed: \(errorDescription)"
             transcription.transcriptionStatus = TranscriptionStatus.failed.rawValue
         }
 
-        func saveTranscriptionAndPostCompletion() {
+        @discardableResult func saveTranscriptionAndPostCompletion() -> Bool {
             if transcription.transcriptionStatus == TranscriptionStatus.completed.rawValue {
                 do {
                     didInsertSessionMetric = try SessionMetricRecorder.recordRecorderSession(
@@ -204,9 +325,13 @@ class TranscriptionPipeline {
                 if didInsertSessionMetric {
                     NotificationCenter.default.post(name: .sessionMetricsDidChange, object: nil)
                 }
+                #if !SILOQUY_REDESIGN
                 NotificationCenter.default.post(name: .transcriptionCompleted, object: transcription)
+                #endif
+                return true
             } catch {
                 logger.error("Failed to save transcription: \(error.localizedDescription, privacy: .public)")
+                return false
             }
         }
 
@@ -215,6 +340,9 @@ class TranscriptionPipeline {
             return
         }
 
+        #if SILOQUY_REDESIGN
+        guard !removed else { await onDismiss(); return }
+        #endif
         if var textToPaste = finalPastedText,
            transcription.transcriptionStatus == TranscriptionStatus.completed.rawValue {
             if case .trialExpired = licenseViewModel.licenseState {
@@ -226,21 +354,47 @@ class TranscriptionPipeline {
 
             let appendSpace = UserDefaults.standard.bool(forKey: "AppendTrailingSpace")
             let pastedText = textToPaste + (appendSpace ? " " : "")
-            _ = await CursorPaster.startPasteAtCursor(pastedText).value
-            let autoSendKey = PowerModeManager.shared.currentActiveConfiguration?.autoSendKey
-            SoundManager.shared.playStopSound()
-            await restorePromptDetectionSettingsAndDismiss {
-                if let autoSendKey, autoSendKey.isEnabled {
-                    Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 500_000_000)
-                        CursorPaster.performAutoSend(autoSendKey)
-                    }
-                }
+            #if SILOQUY_REDESIGN
+            let result = await deliver(pastedText, shouldCancel)
+            if !result.didPostPasteCommand {
+                if shouldCancel() { await finishCanceledTranscription(); return }
+                failedPaste = (textToPaste, pastedText, result.manualCopyReason)
             }
-        } else {
-            await restorePromptDetectionSettingsAndDismiss()
+            #else
+            _ = await CursorPaster.pasteAtCursorAndWaitUntilPosted(pastedText)
+            SoundManager.shared.playStopSound()
+            #endif
         }
 
+        #if !SILOQUY_REDESIGN
+        await restorePromptDetectionSettingsIfNeeded()
+        #endif
+        await onDismiss()
+        #if SILOQUY_REDESIGN
+        guard !removed else { return }
+        let saved = saveTranscriptionAndPostCompletion()
+        // A detached recording saves metrics only. An attached row may still
+        // contain just the pending recording on disk if the final save failed.
+        let savedItem = wasAttached && saved ? transcription : nil
+        if let failedPaste {
+            // The notification takes its ideal size before AppKit shows it.
+            // Give each explanation its own line so neither is truncated.
+            let title = [refinementFailure?.message, failedPaste.reason].compactMap { $0 }.joined(separator: "\n")
+            let raw = refinementFailure != nil
+            if savedItem == nil {
+                reportDelivery(.unsaved(text: failedPaste.text, title: title, rawFallback: raw))
+            } else {
+                reportDelivery(.copy(text: failedPaste.copyText, title: title, rawFallback: raw))
+            }
+        } else if let refinementFailure {
+            reportDelivery(.warning(refinementFailure.message))
+        } else if let recognitionFailure, !shouldCancel() {
+            reportRecognitionFailure(transcription, recognitionFailure)
+        } else if let translationFailure, let enhancementService, !shouldCancel() {
+            recoverTranslation(translationFailure, enhancementService, savedItem)
+        }
+        #else
         saveTranscriptionAndPostCompletion()
+        #endif
     }
 }

@@ -15,6 +15,11 @@ struct TranscriptionListItem: View {
             ))
             .toggleStyle(CircularCheckboxStyle())
             .labelsHidden()
+            #if SILOQUY_REDESIGN
+            .accessibilityLabel(isChecked ? "Deselect transcription" : "Select transcription")
+            .accessibilityValue(transcription.timestamp.formatted(date: .abbreviated, time: .shortened))
+            .help("Select to export or delete")
+            #endif
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
@@ -35,7 +40,12 @@ struct TranscriptionListItem: View {
                     }
                 }
 
-                Text(transcription.enhancedText ?? transcription.text)
+                #if SILOQUY_REDESIGN
+                let preview = transcription.historyText ?? transcription.historyLabel
+                #else
+                let preview = transcription.enhancedText ?? transcription.text
+                #endif
+                Text(verbatim: preview)
                     .font(.system(size: 12, weight: .regular))
                     .lineLimit(2)
                     .foregroundColor(.primary)

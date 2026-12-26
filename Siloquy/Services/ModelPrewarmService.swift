@@ -93,6 +93,7 @@ final class ModelPrewarmService: ObservableObject {
     // MARK: - Validation
 
     private func shouldPrewarm() -> Bool {
+        #if !SILOQUY_REDESIGN
         // Check if user has enabled prewarming
         let isEnabled = UserDefaults.standard.bool(forKey: prewarmEnabledKey)
         guard isEnabled else {
@@ -100,6 +101,7 @@ final class ModelPrewarmService: ObservableObject {
             return false
         }
 
+        #endif
         // Only prewarm local models (Parakeet and Whisper need ANE compilation)
         guard let model = transcriptionModelManager.currentTranscriptionModel else {
             return false

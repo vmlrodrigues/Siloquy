@@ -92,6 +92,9 @@ class StreamingTranscriptionService {
     private var stopStartedAt: Date?
     private var firstPartialLogged = false
     private var firstCommitLogged = false
+    #if SILOQUY_REDESIGN
+    private var streamFailure: Error?
+    #endif
     /// Explicit local ASR language supplied to this connection, never reread at stop.
     private(set) var capturedLanguageCode: String?
 
@@ -123,6 +126,9 @@ class StreamingTranscriptionService {
         metrics.reset()
         firstPartialLogged = false
         firstCommitLogged = false
+        #if SILOQUY_REDESIGN
+        streamFailure = nil
+        #endif
 
         let provider = createProvider(for: model)
         self.provider = provider
@@ -172,6 +178,10 @@ class StreamingTranscriptionService {
 
         // Finish the chunk source so the send loop drains remaining chunks and exits naturally.
         await drainRemainingChunks()
+        #if SILOQUY_REDESIGN
+        // Cancellation may have disconnected the provider while draining.
+        guard state != .cancelled else { throw CancellationError() }
+        #endif
 
         // Set up the commit signal BEFORE sending commit to avoid a race with the response.
         let (signalStream, signalContinuation) = AsyncStream.makeStream(of: Void.self)
@@ -179,8 +189,14 @@ class StreamingTranscriptionService {
 
         // Send commit to finalize any remaining audio
         do {
+            #if SILOQUY_REDESIGN
+            if let streamFailure { throw streamFailure }
+            #endif
             try await provider.commit()
         } catch {
+            #if SILOQUY_REDESIGN
+            guard state != .cancelled else { throw CancellationError() }
+            #endif
             commitSignal?.finish()
             commitSignal = nil
             logger.error("Failed to send commit: \(error.localizedDescription, privacy: .public)")
@@ -191,6 +207,13 @@ class StreamingTranscriptionService {
 
         // Wait for the server to acknowledge our commit (or timeout)
         let finalText = await waitForFinalCommit(signalStream: signalStream)
+        #if SILOQUY_REDESIGN
+        guard state != .cancelled else { throw CancellationError() }
+        if let streamFailure {
+            await cleanupStreaming()
+            throw streamFailure
+        }
+        #endif
         if let stopStartedAt {
             logger.notice("Streaming stop completed elapsed=\(Date().timeIntervalSince(stopStartedAt), format: .fixed(precision: 3), privacy: .public)s finalChars=\(finalText.count, privacy: .public)")
         }
@@ -228,7 +251,7 @@ class StreamingTranscriptionService {
 
     // MARK: - Private
 
-    private func createProvider(for model: any TranscriptionModel) -> StreamingTranscriptionProvider {
+    func createProvider(for model: any TranscriptionModel) -> StreamingTranscriptionProvider {
         if model.provider == .nativeApple {
             return NativeAppleStreamingProvider()
         }
@@ -257,9 +280,13 @@ class StreamingTranscriptionService {
                     try await provider?.sendAudioChunk(chunk)
                     metrics.recordSent(chunk.count)
                 } catch {
+                    guard let self else { return }
                     let desc = error.localizedDescription
                     await MainActor.run {
-                        self?.logger.error("Failed to send audio chunk: \(desc, privacy: .public)")
+                        #if SILOQUY_REDESIGN
+                        self.streamFailure = error
+                        #endif
+                        self.logger.error("Failed to send audio chunk: \(desc, privacy: .public)")
                     }
                 }
             }
@@ -285,6 +312,17 @@ class StreamingTranscriptionService {
             for await event in events {
                 guard let self = self else { break }
                 switch event {
+                #if SILOQUY_REDESIGN
+                case .confirmed(let text):
+                    await MainActor.run {
+                        let segment = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !segment.isEmpty else { return }
+                        self.committedSegments.append(segment)
+                        if self.state == .streaming {
+                            self.onPartialTranscript?(self.committedSegments.joined(separator: " "))
+                        }
+                    }
+                #endif
                 case .committed(let text):
                     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                     await MainActor.run {
@@ -329,6 +367,14 @@ class StreamingTranscriptionService {
                     break
                 case .error(let error):
                     await MainActor.run {
+                        #if SILOQUY_REDESIGN
+                        // FluidAudio may abandon an interim hypothesis while
+                        // stopping. Its final pass on the same audio is decisive.
+                        if !(self.provider is FluidAudioStreamingProvider) {
+                            self.streamFailure = error
+                            self.commitSignal?.finish()
+                        }
+                        #endif
                         self.logger.error("Streaming event error: \(error.localizedDescription, privacy: .public)")
                     }
                 }
@@ -362,6 +408,11 @@ class StreamingTranscriptionService {
         commitSignal?.finish()
         commitSignal = nil
 
+        #if SILOQUY_REDESIGN
+        // cancel() finishes the signal without a final segment.
+        guard state != .cancelled else { return "" }
+        if !receivedInTime, streamFailure == nil { streamFailure = StreamingTranscriptionError.timeout }
+        #endif
         if !receivedInTime && committedSegments.isEmpty {
             logger.warning("No transcript received from streaming")
         }

@@ -4,11 +4,11 @@ import os
 
 @MainActor
 class TranscriptionModelManager: ObservableObject {
-    @Published var currentTranscriptionModel: (any TranscriptionModel)?
-    @Published var allAvailableModels: [any TranscriptionModel] = TranscriptionModelRegistry.models
+    @Published private(set) var currentTranscriptionModel: (any TranscriptionModel)?
+    @Published private(set) var allAvailableModels = TranscriptionModelRegistry.appModels
 
     private weak var whisperModelManager: WhisperModelManager?
-    private weak var fluidAudioModelManager: FluidAudioModelManager?
+    private(set) weak var fluidAudioModelManager: FluidAudioModelManager?
 
     private let logger = Logger(subsystem: "com.victorrodrigues.siloquy", category: "TranscriptionModelManager")
 
@@ -51,6 +51,9 @@ class TranscriptionModelManager: ObservableObject {
     /// downloaded, deleted or imported, and an API key saved or cleared — all of which
     /// already route through `refreshAllAvailableModels()`.
     func refreshUsableModels() {
+        #if SILOQUY_REDESIGN
+        whisperModelManager?.loadAvailableModels()
+        #endif
         let names = Set(allAvailableModels.filter { isUsable($0) }.map(\.name))
         if names != usableModelNames { usableModelNames = names }
     }
@@ -58,11 +61,19 @@ class TranscriptionModelManager: ObservableObject {
     private func isUsable(_ model: any TranscriptionModel) -> Bool {
         switch model.provider {
         case .whisper:
+            #if SILOQUY_REDESIGN
+            return whisperModelManager?.isUsable(model.name) == true
+            #else
             return whisperModelManager?.availableModels.contains { $0.name == model.name } ?? false
+            #endif
         case .fluidAudio:
             return fluidAudioModelManager?.isFluidAudioModelDownloaded(named: model.name) ?? false
         case .nativeApple:
             if #available(macOS 26, *) { return true } else { return false }
+        #if SILOQUY_REDESIGN
+        default:
+            return false
+        #else
         case .custom:
             return true
         default:
@@ -70,6 +81,7 @@ class TranscriptionModelManager: ObservableObject {
                 return APIKeyManager.shared.hasAPIKey(forProvider: cloudProvider.providerKey)
             }
             return false
+        #endif
         }
     }
 
@@ -101,6 +113,9 @@ class TranscriptionModelManager: ObservableObject {
     // MARK: - Set default model
 
     func setDefaultTranscriptionModel(_ model: any TranscriptionModel) {
+        #if SILOQUY_REDESIGN
+        guard let model = TranscriptionModelRegistry.builtInModel(matching: model) else { return }
+        #endif
         guard isAvailableOnCurrentOS(model) else {
             NotificationManager.shared.showNotification(
                 title: "\(model.displayName) requires macOS 26 or later",
@@ -135,8 +150,11 @@ class TranscriptionModelManager: ObservableObject {
     // MARK: - Refresh all available models
 
     func refreshAllAvailableModels() {
+        #if SILOQUY_REDESIGN
+        allAvailableModels = TranscriptionModelRegistry.appModels
+        #else
         let currentModelName = currentTranscriptionModel?.name
-        var models = TranscriptionModelRegistry.models
+        var models = TranscriptionModelRegistry.appModels
 
         for whisperModel in whisperModelManager?.availableModels ?? [] {
             if !models.contains(where: { $0.name == whisperModel.name }) {
@@ -146,14 +164,19 @@ class TranscriptionModelManager: ObservableObject {
         }
 
         allAvailableModels = models
+        #endif
         // Every path that changes what can run — download, delete, import, key saved or
         // cleared — comes through here, so this is the one place that must invalidate.
         refreshUsableModels()
 
+        #if !SILOQUY_REDESIGN
+        // The language manager applies downloads when idle, after verification.
+        // A catalogue refresh must never interrupt active work.
         if let currentName = currentModelName,
            let updatedModel = allAvailableModels.first(where: { $0.name == currentName }) {
             setDefaultTranscriptionModel(updatedModel)
         }
+        #endif
     }
 
     // MARK: - Clear current model

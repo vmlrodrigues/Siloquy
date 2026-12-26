@@ -2,12 +2,35 @@ import Foundation
 
 enum TranscriptionModelRegistry {
 
+    /// Build the Dev catalogue directly. Reading the custom model store can
+    /// migrate old credentials into the Keychain even if we filter it later.
+    static var appModels: [any TranscriptionModel] {
+        #if SILOQUY_REDESIGN
+        return onDeviceModels
+        #else
+        return models
+        #endif
+    }
+
+    #if SILOQUY_REDESIGN
+    /// Custom speech endpoints can have the same name as a built-in model.
+    /// Resolve to the trusted catalogue entry and require its provider to match.
+    static func builtInModel(matching model: any TranscriptionModel) -> (any TranscriptionModel)? {
+        onDeviceModels.first { $0.name == model.name && $0.provider == model.provider }
+    }
+    #endif
+
     static var models: [any TranscriptionModel] {
         return predefinedModels + CustomCloudModelManager.shared.customModels
     }
-    
+
     private static let predefinedModels: [any TranscriptionModel] = {
-        let nonCloudModels: [any TranscriptionModel] = [
+        let cloudModels: [any TranscriptionModel] = CloudProviderRegistry.allProviders.flatMap { $0.models }
+        return onDeviceModels + cloudModels
+    }()
+
+    private static let onDeviceModels: [any TranscriptionModel] = {
+        [
             // Native Apple Model
             NativeAppleModel(
                 name: "apple-speech",
@@ -123,8 +146,5 @@ enum TranscriptionModelRegistry {
                 ramUsage: 1.0
             )
         ]
-
-        let cloudModels: [any TranscriptionModel] = CloudProviderRegistry.allProviders.flatMap { $0.models }
-        return nonCloudModels + cloudModels
     }()
 }

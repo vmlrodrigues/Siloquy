@@ -6,7 +6,29 @@ import OSLog
 import AppIntents
 import FluidAudio
 
+/// Handle maintenance before SwiftUI initialises the app, opens the store,
+/// checks for updates or tries to close another instance.
 @main
+enum SiloquyLaunch {
+    @MainActor
+    static func main() {
+        if let result = LoginRemoval.run(arguments: Array(CommandLine.arguments.dropFirst())) {
+            exit(result)
+        }
+        #if LOCAL_BUILD
+        // Xcode needs just the AppKit loop for the isolated test host.
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil ||
+            NSClassFromString("XCTestCase") != nil {
+            let app = NSApplication.shared
+            app.setActivationPolicy(.prohibited)
+            app.run()
+            return
+        }
+        #endif
+        VoiceInkApp.main()
+    }
+}
+
 struct VoiceInkApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     let container: ModelContainer
@@ -20,18 +42,26 @@ struct VoiceInkApp: App {
     @StateObject private var recordingShortcutManager: RecordingShortcutManager
     @StateObject private var updaterViewModel: UpdaterViewModel
     @StateObject private var menuBarManager: MenuBarManager
-    @StateObject private var aiService = AIService()
+    @StateObject private var aiService: AIService
     @StateObject private var enhancementService: AIEnhancementService
-    @StateObject private var activeWindowService = ActiveWindowService.shared
-    @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
+    @AppStorage(SetupProgress.completionKey) private var didFinishSetup = false
+    @AppStorage(SetupProgress.stepKey) private var setupStep: String?
+    #if SILOQUY_REDESIGN
+    @StateObject private var setupLaunch: SetupProgress.Launch
+    private var hasCompletedOnboarding: Bool { !setupLaunch.checking && didFinishSetup && setupStep == nil }
+    #else
+    private var hasCompletedOnboarding: Bool { didFinishSetup && setupStep == nil }
+    #endif
     @AppStorage("enableAnnouncements") private var enableAnnouncements = false
     @State private var showMenuBarIcon = true
 
+    #if !SILOQUY_REDESIGN
     // Audio cleanup manager for automatic deletion of old audio files
     private let audioCleanupManager = AudioCleanupManager.shared
 
     // Transcription auto-cleanup service for zero data retention
     private let transcriptionAutoCleanupService = TranscriptionAutoCleanupService.shared
+    #endif
 
     // Model prewarm service for optimizing model on wake from sleep
     @StateObject private var prewarmService: ModelPrewarmService
@@ -45,23 +75,14 @@ struct VoiceInkApp: App {
             app.terminate()
         }
 
-        // Dev builds: also terminate the release build so only one Siloquy is running.
-        // The release app is often active via login item when doing local dev work.
-        #if LOCAL_BUILD
-        for app in NSRunningApplication.runningApplications(withBundleIdentifier: "com.victorrodrigues.siloquy") {
-            app.terminate()
-        }
-        #endif
-
         // Disable HTTP response caching — prevents API responses from being stored in Cache.db
         URLCache.shared = URLCache(memoryCapacity: 0, diskCapacity: 0)
 
         AppDefaults.registerDefaults()
-
-        if UserDefaults.standard.object(forKey: "powerModeUIFlag") == nil {
-            let hasEnabledPowerModes = PowerModeManager.shared.configurations.contains { $0.isEnabled }
-            UserDefaults.standard.set(hasEnabledPowerModes, forKey: "powerModeUIFlag")
-        }
+        #if SILOQUY_REDESIGN
+        DevUpgrade.begin(in: .standard, domain: bundleID)
+        SetupProgress.registerDevDefaults(in: .standard)
+        #endif
 
         let logger = Logger(subsystem: "com.victorrodrigues.siloquy", category: "Initialization")
         // Keep existing model order stable; append new models after synced entities.
@@ -72,9 +93,28 @@ struct VoiceInkApp: App {
             SessionMetric.self,
             ArchivedDevice.self
         ])
-        var initializationFailed = false
         let resolvedContainer: ModelContainer
 
+        #if SILOQUY_REDESIGN
+        // The recorder and file imports write real audio even when SwiftData
+        // uses a temporary store. Never run them against an empty fallback.
+        while true {
+            if let store = Self.createPersistentContainer(schema: schema, logger: logger) {
+                resolvedContainer = store
+                break
+            }
+            let alert = NSAlert()
+            alert.messageText = "\(AppContainer.displayName) couldn’t open its data."
+            alert.informativeText = "Recording and automatic deletion are paused to protect your history. Check that your Mac has enough free space and try again."
+            alert.alertStyle = .critical
+            alert.addButton(withTitle: "Retry")
+            alert.addButton(withTitle: "Quit")
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertFirstButtonReturn else { exit(EXIT_FAILURE) }
+        }
+        let initializationFailed = false
+        #else
+        var initializationFailed = false
         // Attempt 1: Try persistent storage
         if let persistentContainer = Self.createPersistentContainer(schema: schema, logger: logger) {
             resolvedContainer = persistentContainer
@@ -107,6 +147,7 @@ struct VoiceInkApp: App {
             }()
         }
 
+        #endif
         container = resolvedContainer
         containerInitializationFailed = initializationFailed
 
@@ -158,6 +199,9 @@ struct VoiceInkApp: App {
         // the legacy selection, so an upgrade preserves the model already in use.
         DictationLanguageManager.shared.configure(engine: engine, modelManager: transcriptionModelManager)
         enhancementService.refreshPromptSlots()
+        #if SILOQUY_REDESIGN
+        DevUpgrade.migrateShortcuts(in: .standard, store: ShortcutStore.devSettings)
+        #endif
 
         _whisperModelManager = StateObject(wrappedValue: whisperModelManager)
         _fluidAudioModelManager = StateObject(wrappedValue: fluidAudioModelManager)
@@ -167,15 +211,28 @@ struct VoiceInkApp: App {
 
         // 7. Create other services that depend on engine
         let recordingShortcutManager = RecordingShortcutManager(engine: engine, recorderUIManager: recorderUIManager)
+        #if SILOQUY_REDESIGN
+        let languages = DictationLanguageManager.shared
+        let launch = SetupProgress.Launch(in: .standard, readiness: .current(),
+                                          inventory: languages.initialAppleInventory) {
+            guard !languages.recorderBusy, !languages.isPreparingOffline,
+                  !AudioTranscriptionManager.shared.isProcessingAudio else { return nil }
+            return .current()
+        } finished: {
+            recordingShortcutManager.setOnboardingActive(!SetupProgress.isComplete)
+        }
+        _setupLaunch = StateObject(wrappedValue: launch)
+        recordingShortcutManager.setOnboardingActive(launch.checking || !SetupProgress.isComplete)
+        #endif
         _recordingShortcutManager = StateObject(wrappedValue: recordingShortcutManager)
 
         let menuBarManager = MenuBarManager()
         _menuBarManager = StateObject(wrappedValue: menuBarManager)
         menuBarManager.configure(modelContainer: resolvedContainer, engine: engine)
-
-        let activeWindowService = ActiveWindowService.shared
-        activeWindowService.configure(with: enhancementService)
-        _activeWindowService = StateObject(wrappedValue: activeWindowService)
+        #if SILOQUY_REDESIGN
+        recordingShortcutManager.menuBarManager = menuBarManager
+        recorderUIManager.menuBarManager = menuBarManager
+        #endif
 
         let prewarmService = ModelPrewarmService(
             transcriptionModelManager: transcriptionModelManager,
@@ -185,6 +242,9 @@ struct VoiceInkApp: App {
         _prewarmService = StateObject(wrappedValue: prewarmService)
 
         appDelegate.menuBarManager = menuBarManager
+        #if SILOQUY_REDESIGN
+        appDelegate.setupLaunch = launch
+        #endif
 
         // Ensure no lingering recording state from previous runs
         Task {
@@ -195,10 +255,16 @@ struct VoiceInkApp: App {
 
         let migrationTask = SessionMetricMigrationService.shared.runIfNeeded(modelContainer: resolvedContainer)
         let mainContext = resolvedContainer.mainContext
+        #if SILOQUY_REDESIGN
+        // Observe new work immediately, but let migration count existing
+        // entries before applying the first retention sweep.
+        TranscriptionAutoCleanupService.shared.startMonitoring(modelContext: mainContext, after: migrationTask)
+        #else
         Task {
             await migrationTask?.value
             TranscriptionAutoCleanupService.shared.startMonitoring(modelContext: mainContext)
         }
+        #endif
     }
 
     // MARK: - Container Creation Helpers
@@ -309,8 +375,8 @@ struct VoiceInkApp: App {
         }
     }
 
-    var body: some Scene {
-        WindowGroup {
+    private var mainWindow: some View {
+        Group {
             if hasCompletedOnboarding {
                 ContentView()
                     .environmentObject(engine)
@@ -325,6 +391,7 @@ struct VoiceInkApp: App {
                     .environmentObject(enhancementService)
                     .modelContainer(container)
                     .onAppear {
+                        recordingShortcutManager.setOnboardingActive(false)
                         // Check if container initialization failed
                         if containerInitializationFailed {
                             let alert = NSAlert()
@@ -338,14 +405,15 @@ struct VoiceInkApp: App {
                             return
                         }
 
+                        #if !SILOQUY_REDESIGN
                         if enableAnnouncements {
                             AnnouncementsService.shared.start()
                         }
-
                         // Start the automatic audio cleanup process only if transcript cleanup is not enabled
                         if !UserDefaults.standard.bool(forKey: "IsTranscriptionCleanupEnabled") {
                             audioCleanupManager.startAutomaticCleanup(modelContext: container.mainContext)
                         }
+                        #endif
 
                         // Process any pending open-file request now that the main ContentView is ready.
                         if let pendingURL = appDelegate.pendingOpenFileURL {
@@ -356,18 +424,38 @@ struct VoiceInkApp: App {
                             appDelegate.pendingOpenFileURL = nil
                         }
                     }
-                    .background(WindowAccessor { window in
-                        WindowManager.shared.configureWindow(window)
-                    })
+                    .background(WindowAccessor(setup: false))
+                    .onReceive(NotificationCenter.default.publisher(for: .replaySetup)) { notification in
+                        #if SILOQUY_REDESIGN
+                        guard !AudioTranscriptionManager.shared.isProcessingAudio,
+                              !DictationLanguageManager.shared.isPreparingOffline else {
+                            NotificationManager.shared.showNotification(
+                                title: "Finish the current audio or language task before replaying setup.", type: .warning
+                            )
+                            return
+                        }
+                        #endif
+                        guard engine.recordingState == .idle else {
+                            NotificationManager.shared.showNotification(title: "Finish dictating before replaying setup", type: .warning)
+                            return
+                        }
+                        let destination = notification.object as? SetupProgress ?? .welcome
+                        recordingShortcutManager.setOnboardingActive(true)
+                        setupStep = destination.rawValue
+                    }
                     .onDisappear {
                         AnnouncementsService.shared.stop()
                         whisperModelManager.unloadModel()
 
-                        // Stop the automatic audio cleanup process
+                        #if !SILOQUY_REDESIGN
                         audioCleanupManager.stopAutomaticCleanup()
+                        #endif
                     }
             } else {
-                OnboardingView(hasCompletedOnboarding: $hasCompletedOnboarding)
+                OnboardingView {
+                    didFinishSetup = true
+                    setupStep = nil
+                }
                     .environmentObject(recordingShortcutManager)
                     .environmentObject(engine)
                     .environmentObject(whisperModelManager)
@@ -377,37 +465,97 @@ struct VoiceInkApp: App {
                     .environmentObject(menuBarManager)
                     .environmentObject(aiService)
                     .environmentObject(enhancementService)
-                    .frame(minWidth: 880, minHeight: 780)
-                    .background(WindowAccessor { window in
-                        if window.identifier == nil || window.identifier != NSUserInterfaceItemIdentifier("com.victorrodrigues.siloquy.onboardingWindow") {
-                            WindowManager.shared.configureOnboardingPanel(window)
-                        }
-                    })
+                    .onAppear { recordingShortcutManager.setOnboardingActive(true) }
+                    .frame(minWidth: 900, minHeight: 620)
+                    .background(WindowAccessor(setup: true))
             }
         }
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            #if SILOQUY_REDESIGN
+            if setupLaunch.checking {
+                // Resolve the launch route before presenting Home, the upgrade
+                // sheet or Practice. The inventory query already runs at startup.
+                ProgressView("Checking dictation language…")
+                    .frame(minWidth: 900, minHeight: 640)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.siloquyPaper.ignoresSafeArea())
+                    .background(WindowAccessor(setup: !SetupProgress.isComplete))
+            } else {
+                mainWindow
+            }
+            #else
+            mainWindow
+            #endif
+        }
         .windowStyle(.hiddenTitleBar)
+        #if SILOQUY_REDESIGN
+        .defaultSize(width: 1000, height: 850)
+        #else
         .defaultSize(width: 950, height: 730)
+        #endif
         .windowResizability(.contentSize)
         .commands {
             CommandGroup(replacing: .newItem) { }
 
+            #if SILOQUY_REDESIGN
+            CommandGroup(replacing: .help) {
+                Link("Siloquy Help", destination: SiloquyGuide.install.url)
+                    .keyboardShortcut("?", modifiers: .command)
+            }
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") {
+                    menuBarManager.openMainWindowAndNavigate(to: "Settings")
+                }
+                .keyboardShortcut(",", modifiers: .command)
+                .disabled(!hasCompletedOnboarding)
+            }
+            #endif
+
             CommandGroup(after: .appInfo) {
+                #if !LOCAL_BUILD
                 CheckForUpdatesView(updaterViewModel: updaterViewModel)
+                #else
+                Button("Replay Setup…") {
+                    NotificationCenter.default.post(name: .replaySetup, object: nil)
+                }
+                .disabled(!hasCompletedOnboarding || engine.recordingState != .idle)
+                #endif
             }
         }
 
         MenuBarExtra(isInserted: $showMenuBarIcon) {
-            MenuBarView()
-                .environmentObject(engine)
-                .environmentObject(whisperModelManager)
-                .environmentObject(fluidAudioModelManager)
-                .environmentObject(transcriptionModelManager)
-                .environmentObject(recorderUIManager)
-                .environmentObject(recordingShortcutManager)
-                .environmentObject(menuBarManager)
-                .environmentObject(updaterViewModel)
-                .environmentObject(aiService)
-                .environmentObject(enhancementService)
+            if !hasCompletedOnboarding {
+                #if SILOQUY_REDESIGN
+                if setupLaunch.checking {
+                    Button("Checking dictation language…") {
+                        if WindowManager.shared.showMainWindow() == nil { WindowManager.shared.showSetup() }
+                    }
+                } else {
+                    Button("Continue Setup…") { WindowManager.shared.showSetup() }
+                }
+                #else
+                Button("Continue Setup…") {
+                    WindowManager.shared.showSetup()
+                }
+                #endif
+                Divider()
+                Button("Quit Siloquy") { NSApp.terminate(nil) }
+            } else {
+                MenuBarView()
+                    .environmentObject(engine)
+                    .environmentObject(whisperModelManager)
+                    .environmentObject(fluidAudioModelManager)
+                    .environmentObject(transcriptionModelManager)
+                    .environmentObject(recorderUIManager)
+                    .environmentObject(recordingShortcutManager)
+                    .environmentObject(menuBarManager)
+                    .environmentObject(updaterViewModel)
+                    .environmentObject(aiService)
+                    .environmentObject(enhancementService)
+            }
         } label: {
             MenuBarLabel()
         }
@@ -424,12 +572,15 @@ struct VoiceInkApp: App {
 }
 
 class UpdaterViewModel: ObservableObject {
+    #if !LOCAL_BUILD
     private let updaterController: SPUStandardUpdaterController
+    #endif
 
     @Published var canCheckForUpdates = false
     @Published var automaticallyChecksForUpdates = false
 
     init() {
+        #if !LOCAL_BUILD
         updaterController = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
 
         automaticallyChecksForUpdates = updaterController.updater.automaticallyChecksForUpdates
@@ -439,15 +590,20 @@ class UpdaterViewModel: ObservableObject {
 
         updaterController.updater.publisher(for: \.automaticallyChecksForUpdates)
             .assign(to: &$automaticallyChecksForUpdates)
+        #endif
     }
 
     func setAutomaticallyChecksForUpdates(_ value: Bool) {
+        #if !LOCAL_BUILD
         updaterController.updater.automaticallyChecksForUpdates = value
+        #endif
     }
 
     func checkForUpdates() {
         // This is for manual checks - will show UI
+        #if !LOCAL_BUILD
         updaterController.checkForUpdates(nil)
+        #endif
     }
 }
 
@@ -460,18 +616,36 @@ struct CheckForUpdatesView: View {
     }
 }
 
-struct WindowAccessor: NSViewRepresentable {
-    let callback: (NSWindow) -> Void
+/// SwiftUI can reuse the same backing NSView when setup yields to the
+/// workspace. Apply the new role on updates as well as initial attachment.
+private struct WindowAccessor: NSViewRepresentable {
+    let setup: Bool
 
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async {
-            if let window = view.window {
-                callback(window)
+    final class Host: NSView {
+        var setup = false
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            applyRole()
+        }
+
+        func applyRole() {
+            guard let window else { return }
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window, self.window === window,
+                      setup != SetupProgress.isComplete else { return }
+                WindowManager.shared.configure(window, forSetup: setup)
             }
         }
+    }
+
+    func makeNSView(context: Context) -> Host {
+        let view = Host()
+        view.setup = setup
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    func updateNSView(_ view: Host, context: Context) {
+        view.setup = setup
+        view.applyRole()
+    }
 }

@@ -7,14 +7,22 @@ struct AudioFileRow: View {
     let onRemove: () -> Void
     let onRetry: () -> Void
 
+    #if SILOQUY_REDESIGN
+    @State private var selectedTab: TranscriptionTab = .enhanced
+    #else
     @State private var selectedTab: TranscriptionTab = .original
+    #endif
 
     private var displayText: String {
         switch selectedTab {
         case .original:
             return item.transcription?.text ?? ""
         case .enhanced:
+            #if SILOQUY_REDESIGN
+            return item.transcription?.historyText ?? ""
+            #else
             return item.transcription?.enhancedText ?? ""
+            #endif
         }
     }
 
@@ -23,7 +31,11 @@ struct AudioFileRow: View {
         if isExpanded {
             return displayText
         }
+        #if SILOQUY_REDESIGN
+        return item.transcription?.historyText ?? ""
+        #else
         return item.transcription?.enhancedText ?? item.transcription?.text ?? ""
+        #endif
     }
 
     var body: some View {
@@ -64,6 +76,7 @@ struct AudioFileRow: View {
                     .foregroundColor(.secondary)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Remove file from list")
         }
     }
 
@@ -100,8 +113,8 @@ struct AudioFileRow: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
 
-            if !isExpanded, let transcription = item.transcription {
-                Text(transcription.enhancedText ?? transcription.text)
+            if !isExpanded, item.transcription != nil {
+                Text(actionText)
                     .foregroundColor(.secondary)
                     .lineLimit(1)
             }
@@ -109,6 +122,11 @@ struct AudioFileRow: View {
             Spacer()
 
             if let transcription = item.transcription {
+                #if SILOQUY_REDESIGN
+                if item.isTemporary {
+                    Text("Temporary").font(.caption).foregroundStyle(.secondary)
+                }
+                #endif
                 HStack(spacing: 2) {
                     CopyIconButton(textToCopy: actionText)
                     SaveIconButton(textToSave: actionText)
@@ -164,10 +182,15 @@ struct AudioFileRow: View {
     }
 
     private func tabButton(tab: TranscriptionTab) -> some View {
-        Button {
+        #if SILOQUY_REDESIGN
+        let title = tab == .original ? "Original" : (item.transcription?.historyResultLabel ?? tab.rawValue)
+        #else
+        let title = tab.rawValue
+        #endif
+        return Button {
             selectedTab = tab
         } label: {
-            Text(tab.rawValue)
+            Text(title)
                 .font(.subheadline.weight(selectedTab == tab ? .semibold : .regular))
                 .foregroundColor(selectedTab == tab ? .accentColor : .secondary)
                 .padding(.horizontal, 10)
@@ -206,6 +229,7 @@ struct AudioFileRow: View {
                 Image(systemName: "arrow.counterclockwise")
             }
             .buttonStyle(.bordered)
+            .accessibilityLabel("Retry transcription")
             .controlSize(.small)
         }
     }
@@ -213,6 +237,7 @@ struct AudioFileRow: View {
     // MARK: - Helpers
 
     private func formatDuration(_ duration: TimeInterval) -> String {
+        guard duration.isFinite, duration >= 0 else { return "–" }
         let minutes = Int(duration) / 60
         let seconds = Int(duration) % 60
         return String(format: "%d:%02d", minutes, seconds)

@@ -37,6 +37,9 @@ class WhisperTranscriptionService: TranscriptionService {
             // Resolve the on-disk URL using the provider's availableModels (covers imports)
             let resolvedURL: URL? = await modelProvider?.availableModels.first(where: { $0.name == model.name })?.url
             guard let modelURL = resolvedURL, FileManager.default.fileExists(atPath: modelURL.path) else {
+                #if SILOQUY_REDESIGN
+                await (modelProvider as? WhisperModelManager)?.markForRepair(model.name)
+                #endif
                 logger.error("❌ Model file not found for: \(model.name, privacy: .public)")
                 throw VoiceInkEngineError.modelLoadFailed
             }
@@ -45,6 +48,9 @@ class WhisperTranscriptionService: TranscriptionService {
             do {
                 whisperContext = try await WhisperContext.createContext(path: modelURL.path)
             } catch {
+                #if SILOQUY_REDESIGN
+                await (modelProvider as? WhisperModelManager)?.markForRepair(model.name)
+                #endif
                 logger.error("❌ Failed to load model: \(model.name, privacy: .public) - \(error.localizedDescription, privacy: .public)")
                 throw VoiceInkEngineError.modelLoadFailed
             }
@@ -59,7 +65,11 @@ class WhisperTranscriptionService: TranscriptionService {
         let data = try readAudioSamples(audioURL)
 
         // Set prompt
+        #if SILOQUY_REDESIGN
+        let currentPrompt = WhisperPrompt.builtInPrompt(for: SpeechRequest.selectedLanguage)
+        #else
         let currentPrompt = UserDefaults.standard.string(forKey: "TranscriptionPrompt") ?? ""
+        #endif
         await whisperContext.setPrompt(currentPrompt)
 
         // Transcribe

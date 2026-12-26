@@ -34,10 +34,6 @@ enum RecommendedSettings {
              title: "Text Formatting Off",
              description: "Parakeet's text formatting is unreliable; raw output is cleaner.",
              isAlreadySet: { UserDefaults.standard.bool(forKey: "IsTextFormattingEnabled") == false }),
-        Item(icon: "arrow.clockwise",
-             title: "Launch at Login",
-             description: "Siloquy starts automatically so it's always ready.",
-             isAlreadySet: { LaunchAtLogin.isEnabled }),
         Item(icon: "speaker.wave.2",
              title: "Sound Feedback",
              description: "Audio cues confirm when recording starts and stops.",
@@ -54,6 +50,16 @@ enum RecommendedSettings {
              title: "New Dictations Start Raw",
              description: "Start with raw text and opt into AI enhancement per dictation.",
              isAlreadySet: { UserDefaults.standard.bool(forKey: "resetEnhancementPerDictation") }),
+    ] + releaseOnlyItems
+
+    #if LOCAL_BUILD
+    private static let releaseOnlyItems: [Item] = []
+    #else
+    private static let releaseOnlyItems: [Item] = [
+        Item(icon: "arrow.clockwise",
+             title: "Launch at Login",
+             description: "Siloquy starts automatically so it's always ready.",
+             isAlreadySet: { LaunchAtLogin.isEnabled }),
         Item(icon: "keyboard",
              title: "Paste Last Enhanced Transcription",
              description: "Press ⇧⌘R to paste your last enhanced transcription.",
@@ -61,6 +67,7 @@ enum RecommendedSettings {
                  ShortcutStore.shortcut(for: .pasteLastEnhancement) == pasteLastEnhancementShortcut
              }),
     ]
+    #endif
 
     // Number of settings that don't yet match the recommendation.
     static var pendingChangeCount: Int {
@@ -85,6 +92,7 @@ enum RecommendedSettings {
         UserDefaults.standard.set(true,  forKey: "restoreClipboardAfterPaste")
         enhancementService.resetEnhancementPerDictation = true
         enhancementService.isEnhancementEnabled = false
+        #if !LOCAL_BUILD
         LaunchAtLogin.isEnabled = true
 
         if let error = ShortcutValidator.validationError(
@@ -97,5 +105,6 @@ enum RecommendedSettings {
         } else {
             ShortcutStore.setShortcut(pasteLastEnhancementShortcut, for: .pasteLastEnhancement)
         }
+        #endif
     }
 }

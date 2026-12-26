@@ -15,20 +15,116 @@ enum AudioInputMode: String, CaseIterable {
     case prioritized = "Prioritized"
 }
 
+#if SILOQUY_REDESIGN
+/// A Core Audio ID can change when a microphone reconnects. Only the UID
+/// identifies the same physical input between sessions.
+enum DevMicrophoneChoice: Hashable {
+    case followSystem
+    case device(String)
+    case savedPriorities
+
+    static func restored(mode: AudioInputMode, uid: String?, priorities: [PrioritizedDevice]) -> Self {
+        switch mode {
+        case .custom:
+            if let uid, !uid.isEmpty { return .device(uid) }
+        case .prioritized:
+            if !priorities.isEmpty { return .savedPriorities }
+        case .systemDefault:
+            break
+        }
+        return .followSystem
+    }
+
+    func resolve(
+        devices: [(id: AudioDeviceID, uid: String, name: String)],
+        systemDefault: AudioDeviceID?,
+        priorities: [PrioritizedDevice]
+    ) -> AudioDeviceID? {
+        switch self {
+        case .followSystem:
+            return systemDefault
+        case .device(let uid):
+            return devices.first { $0.uid == uid }?.id
+        case .savedPriorities:
+            for item in priorities.sorted(by: { $0.priority < $1.priority }) {
+                if let device = devices.first(where: { $0.uid == item.id }) { return device.id }
+            }
+            return nil
+        }
+    }
+
+    enum RouteChange: Equatable {
+        case unchanged
+        case switchTo(AudioDeviceID)
+        case interrupted
+    }
+
+    func routeChange(
+        active: AudioDeviceID,
+        devices: [(id: AudioDeviceID, uid: String, name: String)],
+        systemDefault: AudioDeviceID?,
+        priorities: [PrioritizedDevice]
+    ) -> RouteChange {
+        if let connected = devices.first(where: { $0.id == active }) {
+            if case .device(let uid) = self, uid != connected.uid {
+                // The same Core Audio ID now belongs to different hardware.
+                return .interrupted
+            }
+            return .unchanged
+        }
+        guard let next = resolve(devices: devices, systemDefault: systemDefault, priorities: priorities),
+              devices.contains(where: { $0.id == next }) else { return .interrupted }
+        return .switchTo(next)
+    }
+}
+
+extension Notification.Name {
+    static let recordingInputLost = Notification.Name("recordingInputLost")
+}
+#endif
+
 class AudioDeviceManager: ObservableObject {
     private let logger = Logger(subsystem: "com.victorrodrigues.siloquy", category: "AudioDeviceManager")
     @Published var availableDevices: [(id: AudioDeviceID, uid: String, name: String)] = []
     @Published var selectedDeviceID: AudioDeviceID?
+    #if SILOQUY_REDESIGN
+    @Published private(set) var microphoneChoice = DevMicrophoneChoice.followSystem
+    private var deviceListener: AudioObjectPropertyListenerBlock?
+    var inputMode: AudioInputMode {
+        switch microphoneChoice {
+        case .followSystem: return .systemDefault
+        case .savedPriorities: return .prioritized
+        case .device: return .custom
+        }
+    }
+    #else
     @Published var inputMode: AudioInputMode = .custom
+    #endif
     @Published var prioritizedDevices: [PrioritizedDevice] = []
 
+    #if SILOQUY_REDESIGN
+    var isRecordingActive = false {
+        didSet {
+            // Do not retarget an existing recording when the system default changes.
+            selectedDeviceID = isRecordingActive ? preferredDeviceID() : nil
+        }
+    }
+    #else
     var isRecordingActive: Bool = false
+    #endif
 
     static let shared = AudioDeviceManager()
 
     init() {
         loadPrioritizedDevices()
 
+        #if SILOQUY_REDESIGN
+        let savedMode = UserDefaults.standard.audioInputModeRawValue.flatMap(AudioInputMode.init(rawValue:))
+        microphoneChoice = .restored(mode: savedMode ?? .systemDefault,
+                                     uid: UserDefaults.standard.selectedAudioDeviceUID,
+                                     priorities: prioritizedDevices)
+        loadAvailableDevices()
+        #else
         if let savedMode = UserDefaults.standard.audioInputModeRawValue,
            let mode = AudioInputMode(rawValue: savedMode) {
             inputMode = mode
@@ -39,6 +135,7 @@ class AudioDeviceManager: ObservableObject {
         loadAvailableDevices { [weak self] in
             self?.initializeSelectedDevice()
         }
+        #endif
 
         setupDeviceChangeNotifications()
     }
@@ -74,6 +171,49 @@ class AudioDeviceManager: ObservableObject {
         return getDeviceName(deviceID: deviceID)
     }
     
+    #if SILOQUY_REDESIGN
+    func selectMicrophone(_ choice: DevMicrophoneChoice) {
+        guard !isRecordingActive, choice != microphoneChoice else { return }
+        switch choice {
+        case .followSystem:
+            break
+        case .device(let uid):
+            guard availableDevices.contains(where: { $0.uid == uid }) else { return }
+            UserDefaults.standard.selectedAudioDeviceUID = uid
+        case .savedPriorities:
+            guard !prioritizedDevices.isEmpty else { return }
+        }
+        microphoneChoice = choice
+        UserDefaults.standard.audioInputModeRawValue = inputMode.rawValue
+        notifyDeviceChange()
+    }
+
+    private func preferredDeviceID() -> AudioDeviceID? {
+        microphoneChoice.resolve(devices: availableDevices,
+                                 systemDefault: microphoneChoice == .followSystem ? getSystemDefaultDevice() : nil,
+                                 priorities: prioritizedDevices)
+    }
+
+    func getCurrentDevice() -> AudioDeviceID {
+        (isRecordingActive ? selectedDeviceID : preferredDeviceID()) ?? 0
+    }
+
+    var microphoneSummary: String {
+        let id = getCurrentDevice()
+        guard id != 0 else {
+            return microphoneChoice == .followSystem ? "No microphone available" : "Saved microphone unavailable"
+        }
+        return availableDevices.first(where: { $0.id == id })?.name ?? getDeviceName(deviceID: id) ?? "Microphone"
+    }
+
+    var microphoneUnavailableReason: String? {
+        guard getCurrentDevice() == 0 else { return nil }
+        if microphoneChoice == .followSystem {
+            return "Connect a microphone or select a sound input in System Settings."
+        }
+        return "Reconnect your microphone or choose Follow macOS in Siloquy settings."
+    }
+    #else
     private func initializeSelectedDevice() {
         switch inputMode {
         case .systemDefault:
@@ -132,6 +272,8 @@ class AudioDeviceManager: ObservableObject {
         return uid.contains("BuiltIn")
     }
     
+    #endif
+
     func loadAvailableDevices(completion: (() -> Void)? = nil) {
         var propertySize: UInt32 = 0
         var address = AudioObjectPropertyAddress(
@@ -178,6 +320,7 @@ class AudioDeviceManager: ObservableObject {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.availableDevices = devices.map { ($0.id, $0.uid, $0.name) }
+            #if !SILOQUY_REDESIGN
             if let currentID = self.selectedDeviceID, !devices.contains(where: { $0.id == currentID }) {
                 self.logger.warning("🎙️ Currently selected device is no longer available")
                 if !self.isRecordingActive {
@@ -188,6 +331,7 @@ class AudioDeviceManager: ObservableObject {
                     }
                 }
             }
+            #endif
             completion?()
         }
     }
@@ -240,6 +384,7 @@ class AudioDeviceManager: ObservableObject {
         return bufferCount > 0
     }
 
+    #if !SILOQUY_REDESIGN
     func selectDevice(id: AudioDeviceID) {
         if let deviceToSelect = availableDevices.first(where: { $0.id == id }) {
             let uid = deviceToSelect.uid
@@ -312,6 +457,8 @@ class AudioDeviceManager: ObservableObject {
         }
     }
     
+    #endif
+
     private func loadPrioritizedDevices() {
         if let data = UserDefaults.standard.prioritizedDevicesData,
            let devices = try? JSONDecoder().decode([PrioritizedDevice].self, from: data) {
@@ -319,6 +466,58 @@ class AudioDeviceManager: ObservableObject {
         }
     }
     
+    #if SILOQUY_REDESIGN
+    private static let watchedProperties = [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice]
+
+    private func setupDeviceChangeNotifications() {
+        // A change in Sound settings can leave the device list exactly as it was.
+        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            self?.loadAvailableDevices { [weak self] in self?.inputsDidChange() }
+        }
+        deviceListener = listener
+        for property in Self.watchedProperties {
+            var address = createPropertyAddress(selector: property)
+            let status = AudioObjectAddPropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject), &address, .main, listener
+            )
+            if status != noErr {
+                logger.error("Could not observe microphone changes: \(status, privacy: .public)")
+            }
+        }
+    }
+
+    private func inputsDidChange() {
+        notifyDeviceChange()
+        guard isRecordingActive, let previous = selectedDeviceID else { return }
+
+        // Recover only along the chosen route. A missing pinned mic must
+        // neither capture another input nor overwrite the saved preference.
+        switch microphoneChoice.routeChange(active: previous, devices: availableDevices,
+                                            systemDefault: microphoneChoice == .followSystem ? getSystemDefaultDevice() : nil,
+                                            priorities: prioritizedDevices) {
+        case .unchanged:
+            return
+        case .switchTo(let replacement):
+            selectedDeviceID = replacement
+            NotificationCenter.default.post(name: .audioDeviceSwitchRequired, object: nil,
+                                            userInfo: ["newDeviceID": replacement])
+        case .interrupted:
+            selectedDeviceID = nil
+            NotificationCenter.default.post(name: .recordingInputLost, object: nil)
+        }
+    }
+
+    deinit {
+        if let listener = deviceListener {
+            for property in Self.watchedProperties {
+                var address = createPropertyAddress(selector: property)
+                AudioObjectRemovePropertyListenerBlock(
+                    AudioObjectID(kAudioObjectSystemObject), &address, .main, listener
+                )
+            }
+        }
+    }
+    #else
     func savePrioritizedDevices() {
         if let data = try? JSONEncoder().encode(prioritizedDevices) {
             UserDefaults.standard.prioritizedDevicesData = data
@@ -461,12 +660,6 @@ class AudioDeviceManager: ObservableObject {
         }
     }
     
-    private func getDeviceUID(deviceID: AudioDeviceID) -> String? {
-        let uid: CFString? = getDeviceProperty(deviceID: deviceID,
-                                             selector: kAudioDevicePropertyDeviceUID)
-        return uid as String?
-    }
-    
     deinit {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,
@@ -484,6 +677,14 @@ class AudioDeviceManager: ObservableObject {
         )
     }
     
+    #endif
+
+    private func getDeviceUID(deviceID: AudioDeviceID) -> String? {
+        let uid: CFString? = getDeviceProperty(deviceID: deviceID,
+                                             selector: kAudioDevicePropertyDeviceUID)
+        return uid as String?
+    }
+
     private func createPropertyAddress(selector: AudioObjectPropertySelector,
                                     scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
                                     element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain) -> AudioObjectPropertyAddress {

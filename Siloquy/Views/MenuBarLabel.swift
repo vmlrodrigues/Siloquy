@@ -9,8 +9,20 @@ import AppKit
 /// added a second language.
 struct MenuBarLabel: View {
     @ObservedObject private var languages = DictationLanguageManager.shared
+    #if SILOQUY_REDESIGN
+    @ObservedObject private var shortcuts = DevShortcutHints.shared
+    #endif
 
     var body: some View {
+        #if SILOQUY_REDESIGN
+        Image("SiloquyWaveform")
+            .renderingMode(.template)
+            .accessibilityLabel("Siloquy")
+        if shortcuts.needsAccessReview {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .accessibilityLabel("Shortcuts and automatic paste are off")
+        }
+        #else
         let image: NSImage = {
             let ratio = $0.size.height / $0.size.width
             $0.size.height = 22
@@ -19,6 +31,7 @@ struct MenuBarLabel: View {
         }(NSImage(named: "menuBarIcon")!)
 
         Image(nsImage: image)
+        #endif
 
         if languages.enabled.count > 1 {
             Text(languages.current.flag)

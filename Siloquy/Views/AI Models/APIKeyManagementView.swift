@@ -1,3 +1,4 @@
+#if !SILOQUY_REDESIGN
 import SwiftUI
 import LLMkit
 
@@ -611,12 +612,14 @@ private struct GemmaLocalSetupView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
+                #if !SILOQUY_REDESIGN
                 Button("Delete", role: .destructive) {
                     deleteTargetModel = model
                     showDeleteConfirm = true
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                #endif
             }
 
         case .error:
@@ -634,3 +637,4 @@ private struct GemmaLocalSetupView: View {
         }
     }
 }
+#endif

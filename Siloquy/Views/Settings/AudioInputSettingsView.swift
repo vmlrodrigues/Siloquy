@@ -1,5 +1,6 @@
 import SwiftUI
 
+#if !SILOQUY_REDESIGN
 struct AudioInputSettingsView: View {
     @ObservedObject var audioDeviceManager = AudioDeviceManager.shared
     @Environment(\.colorScheme) private var colorScheme
@@ -433,4 +434,5 @@ struct DevicePriorityCard: View {
         .padding()
         .background(CardBackground(isSelected: false))
     }
-} 
+}
+#endif

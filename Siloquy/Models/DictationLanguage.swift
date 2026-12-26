@@ -93,21 +93,56 @@ extension DictationLanguage {
         languageCode(for: model) != nil
     }
 
+    /// The Dev workspace has a single speech model for each language.
+    /// Only a missing OS capability can displace the first recommendation.
+    var requiredModelName: String? {
+        #if SILOQUY_REDESIGN
+        preferredModelNames.first
+        #else
+        nil
+        #endif
+    }
+
+    func allows(_ model: any TranscriptionModel, appleSupported: Bool = true) -> Bool {
+        #if SILOQUY_REDESIGN
+        // Imported cloud models can share a display name or identifier with a
+        // local one. Never admit them to the on-device dictation path.
+        guard model.provider == .nativeApple || model.provider == .fluidAudio || model.provider == .whisper,
+              let requiredModelName else { return false }
+        let target = requiredModelName == Self.appleNative && !appleSupported ? Self.parakeetV3 : requiredModelName
+        guard model.name == target else { return false }
+        #endif
+        return isSupported(by: model)
+    }
+
+    /// Call with the OS-compatible catalogue, including models that have yet to
+    /// download. Missing Apple assets should offer a download for that locale.
+    func allowedModels(from candidates: [any TranscriptionModel]) -> [any TranscriptionModel] {
+        #if SILOQUY_REDESIGN
+        let appleSupported = candidates.contains { $0.provider == .nativeApple && isSupported(by: $0) }
+        return candidates.filter { allows($0, appleSupported: appleSupported) }
+        #else
+        return candidates.filter { isSupported(by: $0) }
+        #endif
+    }
+
     enum ModelSelectionContext {
         case newLanguage
         case existingLanguage(currentModelName: String?)
     }
 
-    /// Keep a new language's recommended model even when it needs a download. Merely
-    /// having another model installed must not change the recommendation. An explicit
-    /// compatible choice still wins, including when that model needs downloading again.
+    /// Resolve the target model. During an upgrade the language manager can
+    /// keep a previously installed local engine running until this one loads.
     func resolveModel(
         from candidates: [any TranscriptionModel],
         selectedName: String?,
         readyModelNames: Set<String>,
         context: ModelSelectionContext = .newLanguage
     ) -> (any TranscriptionModel)? {
-        let compatible = candidates.filter { isSupported(by: $0) }
+        let compatible = allowedModels(from: candidates)
+        #if SILOQUY_REDESIGN
+        return compatible.first
+        #else
         if let selectedName,
            let selected = compatible.first(where: { $0.name == selectedName }) {
             return selected
@@ -129,7 +164,24 @@ extension DictationLanguage {
             }
         }
         return compatible.first(where: { readyModelNames.contains($0.name) }) ?? compatible.first
+        #endif
     }
+
+    #if SILOQUY_REDESIGN
+    /// Only a previously selected, compatible, installed local model qualifies.
+    /// A matching name from an imported endpoint is never a local engine.
+    func workingModel(
+        named name: String?, in catalogue: [any TranscriptionModel],
+        ready: Set<String>, installedAppleLocales: Set<String>
+    ) -> (any TranscriptionModel)? {
+        guard let name, ready.contains(name),
+              let saved = catalogue.first(where: { $0.name == name }),
+              let model = TranscriptionModelRegistry.builtInModel(matching: saved),
+              isSupported(by: model),
+              model.provider != .nativeApple || installedAppleLocales.contains(id) else { return nil }
+        return model
+    }
+    #endif
 
     /// Another offered language shares this one's base code, so a model that only
     /// understands the base cannot tell them apart — "pt-PT" and "pt-BR" both become
@@ -153,25 +205,30 @@ extension DictationLanguage {
 
     /// `TranscriptionModel.name` for Apple's SpeechAnalyzer — the model's own name, not
     /// its provider ("Native Apple"), which is what `CurrentTranscriptionModel` stores.
-    /// Preferred for non-English because it ships a separately tuned asset per locale
-    /// and distinguishes pt-PT from pt-BR, where Parakeet v3 does not.
     static let appleNative = "apple-speech"
+    static let parakeetV3 = "parakeet-tdt-0.6b-v3"
+
+    #if SILOQUY_REDESIGN
+    private static let portugueseModel = parakeetV3
+    #else
+    private static let portugueseModel = appleNative
+    #endif
 
     /// Languages the app knows how to name and flag. A *candidate* list, not a promise:
     /// what can actually be transcribed depends on the models installed, so
     /// `DictationLanguageManager` filters it at runtime.
     static let available: [DictationLanguage] = [
         english,
-        DictationLanguage(id: "pt-PT", nativeName: "Português", englishName: "Portuguese (Portugal)", tileName: "Portuguese", flag: "🇵🇹", preferredModelNames: [appleNative], cleanUpPrompt: LocalizedEnhancementPrompts.portuguesePT, translationPhrase: "European Portuguese (as spoken in Portugal)", translationPromptID: UUID(uuidString: "00000000-0000-0000-0000-0000000000E2")!),
-        DictationLanguage(id: "pt-BR", nativeName: "Português (Brasil)", englishName: "Portuguese (Brazil)", tileName: "Portuguese (BR)", flag: "🇧🇷", preferredModelNames: [appleNative], cleanUpPrompt: LocalizedEnhancementPrompts.portugueseBR, translationPhrase: "Brazilian Portuguese", translationPromptID: UUID(uuidString: "00000000-0000-0000-0000-0000000000E3")!),
+        DictationLanguage(id: "pt-PT", nativeName: "Português", englishName: "Portuguese (Portugal)", tileName: "Portuguese", flag: "🇵🇹", preferredModelNames: [portugueseModel], cleanUpPrompt: LocalizedEnhancementPrompts.portuguesePT, translationPhrase: "European Portuguese (as spoken in Portugal)", translationPromptID: UUID(uuidString: "00000000-0000-0000-0000-0000000000E2")!),
+        DictationLanguage(id: "pt-BR", nativeName: "Português (Brasil)", englishName: "Portuguese (Brazil)", tileName: "Portuguese (BR)", flag: "🇧🇷", preferredModelNames: [portugueseModel], cleanUpPrompt: LocalizedEnhancementPrompts.portugueseBR, translationPhrase: "Brazilian Portuguese", translationPromptID: UUID(uuidString: "00000000-0000-0000-0000-0000000000E3")!),
         DictationLanguage(id: "es-ES", nativeName: "Español", englishName: "Spanish", tileName: "Spanish", flag: "🇪🇸", preferredModelNames: [appleNative], cleanUpPrompt: LocalizedEnhancementPrompts.spanishES, translationPhrase: "Spanish (as spoken in Spain)", translationPromptID: UUID(uuidString: "00000000-0000-0000-0000-0000000000E4")!),
         // Apple's current SpeechTranscriber coverage omits Dutch and Swedish. Both
         // use Parakeet v3, while English keeps the v2 specialist.
-        DictationLanguage(id: "nl-NL", nativeName: "Nederlands", englishName: "Dutch", tileName: "Dutch", flag: "🇳🇱", preferredModelNames: ["parakeet-tdt-0.6b-v3"], cleanUpPrompt: LocalizedEnhancementPrompts.dutch, translationPhrase: "Dutch", translationPromptID: UUID(uuidString: "00000000-0000-0000-0000-0000000000E9")!),
-        DictationLanguage(id: "sv-SE", nativeName: "Svenska", englishName: "Swedish", tileName: "Swedish", flag: "🇸🇪", preferredModelNames: ["parakeet-tdt-0.6b-v3"], cleanUpPrompt: LocalizedEnhancementPrompts.swedish, translationPhrase: "Swedish (as spoken in Sweden)", translationPromptID: UUID(uuidString: "00000000-0000-0000-0000-0000000000EA")!),
+        DictationLanguage(id: "nl-NL", nativeName: "Nederlands", englishName: "Dutch", tileName: "Dutch", flag: "🇳🇱", preferredModelNames: [parakeetV3], cleanUpPrompt: LocalizedEnhancementPrompts.dutch, translationPhrase: "Dutch", translationPromptID: UUID(uuidString: "00000000-0000-0000-0000-0000000000E9")!),
+        DictationLanguage(id: "sv-SE", nativeName: "Svenska", englishName: "Swedish", tileName: "Swedish", flag: "🇸🇪", preferredModelNames: [parakeetV3], cleanUpPrompt: LocalizedEnhancementPrompts.swedish, translationPhrase: "Swedish (as spoken in Sweden)", translationPromptID: UUID(uuidString: "00000000-0000-0000-0000-0000000000EA")!),
         DictationLanguage(
             id: "ru-RU", nativeName: "Русский", englishName: "Russian", tileName: "Russian", flag: "🇷🇺",
-            preferredModelNames: ["parakeet-tdt-0.6b-v3"],
+            preferredModelNames: [parakeetV3],
             cleanUpPrompt: LocalizedEnhancementPrompts.russian,
             translationPhrase: "Russian",
             translationPromptID: UUID(uuidString: "00000000-0000-0000-0000-0000000000EB")!

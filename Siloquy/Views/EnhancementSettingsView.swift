@@ -1,5 +1,52 @@
 import SwiftUI
 
+#if SILOQUY_REDESIGN
+struct EnhancementSettingsView: View {
+    @EnvironmentObject private var writing: AIEnhancementService
+    @EnvironmentObject private var ai: AIService
+    @Environment(\.workspaceNavigation) private var navigation
+    @ObservedObject private var languages = DictationLanguageManager.shared
+
+    var body: some View {
+        Form {
+            Section {
+                DevGemmaStatus(gemma: ai.gemmaService)
+            } header: {
+                Text("Offline writing")
+            } footer: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Gemma refines and translates your words on this Mac. You can dictate without it.")
+                    Link("How to refine or translate a dictation", destination: SiloquyGuide.writingTools.url)
+                }
+            }
+
+            if languages.current == .english {
+                Section {
+                    Picker("English spelling", selection: $writing.englishVariant) {
+                        ForEach(EnglishVariant.allCases, id: \.self) { variant in
+                            Text(variant.displayName).tag(variant)
+                        }
+                    }
+                } header: {
+                    Text("Refine wording")
+                }
+            }
+
+            Section {
+                Button("Manage languages") { navigation?.wrappedValue.navigate(to: .languages) }
+                    .buttonStyle(.link)
+            } header: {
+                Text("Translation")
+            } footer: {
+                Text("Add the language you want to write in. On Home, choose it under Default output and keep your dictation language set to the one you speak.")
+            }
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+    }
+}
+
+#else
 struct EnhancementSettingsView: View {
     @EnvironmentObject private var enhancementService: AIEnhancementService
     @State private var isEditingPrompt = false
@@ -51,6 +98,7 @@ struct EnhancementSettingsView: View {
         )
     }
 
+
     var body: some View {
         Form {
             Section {
@@ -58,7 +106,7 @@ struct EnhancementSettingsView: View {
                     HStack(spacing: 4) {
                         Text("New dictations start")
                         InfoTip(
-                            "Enhanced: every dictation is cleaned up by AI. Raw: dictations stay exactly as spoken. Either way, the enhancement shortcut (⌥) flips just the current dictation, and Power Mode or a trigger word can still turn it on."
+                            "Choose Enhanced for automatic AI cleanup or Raw to start without it. Use the enhancement shortcut to switch for this dictation. A trigger word can also turn enhancement on."
                         )
                         Spacer()
                     }
@@ -177,14 +225,6 @@ private struct ReorderablePromptGrid: View {
     let onDeletePrompt: ((CustomPrompt) -> Void)?
 
 
-    /// The ⌘-number shortcut for a tile at this position — ⌘1…⌘9 then ⌘0 for the
-    /// tenth, nothing beyond. Mirrors MiniRecorderShortcutManager's positional mapping.
-    static func shortcutLabel(for index: Int) -> String? {
-        if index < 9 { return "⌘\(index + 1)" }
-        if index == 9 { return "⌘0" }
-        return nil
-    }
-
     /// The placeholder for the dictation language you are currently speaking.
     @ViewBuilder
     private func reservedSlot(number: String?) -> some View {
@@ -255,11 +295,11 @@ private struct ReorderablePromptGrid: View {
                             // ⌘3 — this says the key is spoken for, and by what. It is
                             // inert: there is nothing to translate into the language you
                             // are already speaking.
-                            reservedSlot(number: Self.shortcutLabel(for: slotIndex))
+                            reservedSlot(number: promptShortcutLabel(for: slotIndex))
                         } else if let prompt = slot {
                             prompt.promptIcon(
                                 isSelected: selectedPromptId == prompt.id,
-                                shortcutNumber: Self.shortcutLabel(for: slotIndex),
+                                shortcutNumber: promptShortcutLabel(for: slotIndex),
                                 onTap: {
                                     withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
                                         onPromptSelected(prompt)
@@ -317,4 +357,11 @@ private struct ReorderablePromptGrid: View {
     }
 }
 
-// MARK: - Drop Delegate
+/// The ⌘-number shortcut for a tile at this position — ⌘1…⌘9 then ⌘0 for the
+/// tenth, nothing beyond. Mirrors MiniRecorderShortcutManager's positional mapping.
+func promptShortcutLabel(for index: Int) -> String? {
+    if index < 9 { return "⌘\(index + 1)" }
+    if index == 9 { return "⌘0" }
+    return nil
+}
+#endif

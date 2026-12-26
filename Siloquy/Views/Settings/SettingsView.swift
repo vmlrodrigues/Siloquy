@@ -1,9 +1,11 @@
 import SwiftUI
+import SwiftData
 import Cocoa
 import Carbon.HIToolbox
 import LaunchAtLogin
 import AVFoundation
 
+#if !SILOQUY_REDESIGN
 struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @EnvironmentObject private var updaterViewModel: UpdaterViewModel
@@ -20,7 +22,6 @@ struct SettingsView: View {
     @AppStorage("enableAnnouncements") private var enableAnnouncements = true
     @AppStorage("restoreClipboardAfterPaste") private var restoreClipboardAfterPaste = true
     @AppStorage("clipboardRestoreDelay") private var clipboardRestoreDelay = 2.0
-    @AppStorage(PasteMethod.userDefaultsKey) private var pasteMethodRawValue = PasteMethod.standard.rawValue
     @State private var showResetOnboardingAlert = false
     @State private var showRecommendedSettingsSheet = false
     @State private var hasCancelRecordingShortcut = ShortcutStore.shortcut(for: .cancelRecorder) != nil
@@ -194,30 +195,7 @@ struct SettingsView: View {
                         Text("5s").tag(5.0)
                     }
                 }
-
-                // Paste Method
-                Picker(selection: $pasteMethodRawValue) {
-                    ForEach(PasteMethod.allCases) { method in
-                        Text(method.displayName).tag(method.rawValue)
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text("Paste Method")
-                        InfoTip("Default uses simulated Cmd+V key events. AppleScript can help when custom keyboard layouts do not paste correctly.")
-                    }
-                }
-                .pickerStyle(.menu)
-                .onChange(of: pasteMethodRawValue) { _, newValue in
-                    guard let method = PasteMethod(rawValue: newValue) else {
-                        pasteMethodRawValue = PasteMethod.standard.rawValue
-                        return
-                    }
-                    PasteMethod.setCurrent(method)
-                }
             }
-
-            // MARK: - Power Mode
-            PowerModeSection()
 
             // MARK: - Interface
             Section("Interface") {
@@ -357,6 +335,8 @@ struct SettingsView: View {
     }
 }
 
+#endif
+
 // MARK: - Expandable Settings Row (entire row clickable)
 
 struct ExpandableSettingsRow<Content: View>: View {
@@ -423,58 +403,6 @@ struct ExpandableSettingsRow<Content: View>: View {
                 isHandlingToggleChange = false
             }
         }
-    }
-}
-
-// MARK: - Power Mode Section
-
-struct PowerModeSection: View {
-    @ObservedObject private var powerModeManager = PowerModeManager.shared
-    @AppStorage("powerModeUIFlag") private var powerModeUIFlag = false
-    @AppStorage("powerModePersistConfig") private var powerModePersistSettings = false
-    @State private var showDisableAlert = false
-    @State private var isExpanded = false
-
-    var body: some View {
-        Section {
-            ExpandableSettingsRow(
-                isExpanded: $isExpanded,
-                isEnabled: toggleBinding,
-                label: "Power Mode",
-                infoMessage: "Apply custom settings based on active app or website."
-            ) {
-                Toggle(isOn: $powerModePersistSettings) {
-                    HStack(spacing: 4) {
-                        Text("Persist Configured Preferences")
-                        InfoTip("When enabled, Power Mode preferences stay active after you stop recording instead of reverting to your original preferences. They will only change when a different Power Mode activates.")
-                    }
-                }
-            }
-        } header: {
-            Text("Power Mode")
-        }
-        .alert("Power Mode Still Active", isPresented: $showDisableAlert) {
-            Button("Got it", role: .cancel) { }
-        } message: {
-            Text("Disable or remove your Power Modes first.")
-        }
-    }
-
-    private var toggleBinding: Binding<Bool> {
-        Binding(
-            get: { powerModeUIFlag },
-            set: { newValue in
-                if newValue {
-                    powerModeUIFlag = true
-                    NotificationCenter.default.post(name: .powerModeShortcutAvailabilityDidChange, object: nil)
-                } else if powerModeManager.configurations.allSatisfy({ !$0.isEnabled }) {
-                    powerModeUIFlag = false
-                    NotificationCenter.default.post(name: .powerModeShortcutAvailabilityDidChange, object: nil)
-                } else {
-                    showDisableAlert = true
-                }
-            }
-        )
     }
 }
 

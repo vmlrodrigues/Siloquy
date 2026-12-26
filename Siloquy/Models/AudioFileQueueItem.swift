@@ -29,7 +29,33 @@ class AudioFileQueueItem: Identifiable, ObservableObject {
     let filename: String
 
     @Published var status: QueueItemStatus = .pending
+    #if SILOQUY_REDESIGN
+    /// File results can outlive their History row. Never dereference a deleted model.
+    struct Result {
+        let historyID: UUID?
+        let text: String
+        let enhancedText: String?
+        let duration: TimeInterval
+        let transcriptionModelName: String?
+        let promptName: String?
+        let historyResultLabel: String
+        var historyText: String { enhancedText ?? text }
+
+        init(_ transcript: Transcription, saved: Bool) {
+            historyID = saved ? transcript.id : nil
+            text = transcript.historyRawText ?? ""
+            enhancedText = transcript.historyEnhancedText
+            duration = transcript.duration
+            transcriptionModelName = transcript.transcriptionModelName
+            promptName = transcript.promptName
+            historyResultLabel = transcript.historyResultLabel
+        }
+    }
+    @Published var transcription: Result?
+    var isTemporary: Bool { transcription != nil && transcription?.historyID == nil }
+    #else
     @Published var transcription: Transcription?
+    #endif
 
     init(url: URL) {
         self.url = url

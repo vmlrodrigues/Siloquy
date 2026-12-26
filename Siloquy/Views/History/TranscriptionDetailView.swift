@@ -4,6 +4,13 @@ struct TranscriptionDetailView: View {
     let transcription: Transcription
     var onInfoTap: (() -> Void)?
 
+    #if SILOQUY_REDESIGN
+    var body: some View {
+        DevHistoryDetail(transcription: transcription, onInfoTap: onInfoTap)
+            .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+    #else
     private var hasAudioFile: Bool {
         if let urlString = transcription.audioFileURL,
            let url = URL(string: urlString),
@@ -54,6 +61,7 @@ struct TranscriptionDetailView: View {
         .padding(.vertical, 12)
         .background(Color(NSColor.controlBackgroundColor))
     }
+    #endif
 }
 
 private struct MessageBubble: View {

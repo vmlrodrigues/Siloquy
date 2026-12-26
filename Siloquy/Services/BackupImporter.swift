@@ -22,13 +22,24 @@ enum BackupImporter {
     private static let keyIsTextFormattingEnabled = "IsTextFormattingEnabled"
     private static let keyLowercaseTranscription = "LowercaseTranscription"
 
-    @MainActor
-    static func apply(_ backup: BackupFile, categories: Set<BackupCategory>, enhancementService: AIEnhancementService, recordingShortcutManager: RecordingShortcutManager, menuBarManager: MenuBarManager, mediaController: MediaController, playbackController: PlaybackController, soundManager: SoundManager, recorderUIManager: RecorderUIManager, modelContext: ModelContext, transcriptionModelManager: TranscriptionModelManager) throws {
+    @MainActor @discardableResult
+    static func apply(_ backup: BackupFile, categories: Set<BackupCategory>, enhancementService: AIEnhancementService, recordingShortcutManager: RecordingShortcutManager, menuBarManager: MenuBarManager, mediaController: MediaController, playbackController: PlaybackController, soundManager: SoundManager, recorderUIManager: RecorderUIManager, modelContext: ModelContext, transcriptionModelManager: TranscriptionModelManager) throws -> [String] {
+        var summary: [String] = []
+        #if SILOQUY_REDESIGN
+        let categories = categories.intersection(DevBackupPreview(backup).categories)
+        #endif
         if categories.contains(.dictionary) {
-            try importDictionary(from: backup, modelContext: modelContext)
+            #if SILOQUY_REDESIGN
+            // Isolate inserts and rollback from any unrelated, unsaved edits.
+            let modelContext = ModelContext(modelContext.container)
+            modelContext.autosaveEnabled = false
+            #endif
+            let counts = try importDictionary(from: backup, modelContext: modelContext)
+            summary.append("Dictionary · \(counts.words) words and \(counts.replacements) replacements added")
         }
 
         if categories.contains(.general) {
+            summary.append("Supported general preferences applied")
             importGeneral(
                 backup.generalSettings,
                 recordingShortcutManager: recordingShortcutManager,
@@ -40,48 +51,18 @@ enum BackupImporter {
             )
         }
 
+        #if !SILOQUY_REDESIGN
         if categories.contains(.prompts) {
             let predefinedPrompts = enhancementService.customPrompts.filter { $0.isPredefined }
             enhancementService.customPrompts = predefinedPrompts + backup.customPrompts
             print("Successfully imported \(backup.customPrompts.count) custom prompts.")
         }
 
-        if categories.contains(.powerMode) {
-            let powerModeManager = PowerModeManager.shared
-            for config in powerModeManager.configurations {
-                ShortcutStore.removeShortcutStorage(for: .powerMode(config.id))
-            }
-
-            powerModeManager.configurations = backup.powerModeConfigs
-            let importedPowerModeIds = Set(backup.powerModeConfigs.map(\.id))
-
-            if let shortcuts = backup.powerModeShortcuts {
-                for (idString, shortcutBackup) in shortcuts {
-                    guard
-                        let id = UUID(uuidString: idString),
-                        importedPowerModeIds.contains(id)
-                    else {
-                        continue
-                    }
-
-                    ShortcutStore.setShortcut(shortcutBackup.shortcut, for: .powerMode(id))
-                }
-            }
-
-            powerModeManager.saveConfigurations()
-
-            if let customEmojis = backup.customEmojis {
-                let emojiManager = EmojiManager.shared
-                for emoji in customEmojis {
-                    _ = emojiManager.addCustomEmoji(emoji)
-                }
-            }
-            print("Successfully imported \(backup.powerModeConfigs.count) Power Mode configurations.")
-        }
-
         if categories.contains(.customModels) {
             importCustomModels(backup.customCloudModels, transcriptionModelManager: transcriptionModelManager)
         }
+        #endif
+        return summary
     }
 
     @MainActor
@@ -91,6 +72,7 @@ enum BackupImporter {
             return
         }
 
+        #if !SILOQUY_REDESIGN
         if let shortcut = general.primaryRecordingShortcut {
             ShortcutStore.setShortcut(shortcut.shortcut, for: .primaryRecording)
             recordingShortcutManager.primaryRecordingShortcut = .custom
@@ -146,6 +128,7 @@ enum BackupImporter {
         if let launch = general.launchAtLoginEnabled {
             LaunchAtLogin.isEnabled = launch
         }
+        #endif
         if let menuOnly = general.isMenuBarOnly {
             menuBarManager.isMenuBarOnly = menuOnly
         }
@@ -153,6 +136,8 @@ enum BackupImporter {
             recorderUIManager.recorderType = recType
         }
 
+        // A backup from another Mac must never schedule deletion of this Mac’s history.
+        #if !SILOQUY_REDESIGN
         if let transcriptionCleanup = general.isTranscriptionCleanupEnabled {
             UserDefaults.standard.set(transcriptionCleanup, forKey: keyIsTranscriptionCleanupEnabled)
         }
@@ -166,12 +151,14 @@ enum BackupImporter {
             UserDefaults.standard.set(audioRetention, forKey: keyAudioRetentionPeriod)
         }
 
+        #endif
         if let soundFeedback = general.isSoundFeedbackEnabled {
             soundManager.isEnabled = soundFeedback
         }
         if let muteSystem = general.isSystemMuteEnabled {
             mediaController.isSystemMuteEnabled = muteSystem
         }
+        #if !SILOQUY_REDESIGN
         if let pauseMedia = general.isPauseMediaEnabled {
             playbackController.isPauseMediaEnabled = pauseMedia
         }
@@ -184,6 +171,7 @@ enum BackupImporter {
                 playbackController.isPauseMediaEnabled = false
             }
         }
+        #endif
         if let textFormattingEnabled = general.isTextFormattingEnabled {
             UserDefaults.standard.set(textFormattingEnabled, forKey: keyIsTextFormattingEnabled)
         }
@@ -206,7 +194,7 @@ enum BackupImporter {
     }
 
     @MainActor
-    private static func importDictionary(from backup: BackupFile, modelContext: ModelContext) throws {
+    private static func importDictionary(from backup: BackupFile, modelContext: ModelContext) throws -> (words: Int, replacements: Int) {
         var insertedWords = 0
         var insertedReplacements = 0
         var skippedInvalidReplacements = 0
@@ -266,7 +254,7 @@ enum BackupImporter {
             if skippedInvalidReplacements > 0 {
                 print("Skipped \(skippedInvalidReplacements) invalid word replacements from the imported file.")
             }
-            return
+            return (0, 0)
         }
 
         do {
@@ -275,12 +263,14 @@ enum BackupImporter {
             if skippedInvalidReplacements > 0 {
                 print("Skipped \(skippedInvalidReplacements) invalid word replacements from the imported file.")
             }
+            return (insertedWords, insertedReplacements)
         } catch {
             modelContext.rollback()
             throw BackupImportError.saveFailed("dictionary entries", error)
         }
     }
 
+    #if !SILOQUY_REDESIGN
     @MainActor
     private static func importCustomModels(_ models: [CustomModelBackup]?, transcriptionModelManager: TranscriptionModelManager) {
         guard let models else {
@@ -294,6 +284,7 @@ enum BackupImporter {
         transcriptionModelManager.refreshAllAvailableModels()
         print("Successfully imported \(models.count) custom model definitions.")
     }
+    #endif
 
     private static func tokens(from text: String) -> [String] {
         text

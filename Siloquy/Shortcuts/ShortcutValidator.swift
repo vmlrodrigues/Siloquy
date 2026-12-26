@@ -4,6 +4,9 @@ import Carbon.HIToolbox
 enum ShortcutValidationError: Equatable {
     case plainKeyRequiresModifier
     case shiftTypingKeyRequiresAdditionalModifier
+    #if SILOQUY_REDESIGN
+    case requiresKeyCombination
+    #endif
     case reservedBySystem
     case alreadyUsedBy(String)
 
@@ -13,41 +16,61 @@ enum ShortcutValidationError: Equatable {
             return "Shortcut not allowed: \(shortcut.displayString)"
         case .shiftTypingKeyRequiresAdditionalModifier:
             return "Shortcut not allowed: \(shortcut.displayString)"
+        #if SILOQUY_REDESIGN
+        case .requiresKeyCombination:
+            return "Use a key combination or a function key"
+        #endif
         case .reservedBySystem:
             return "Shortcut reserved by macOS: \(shortcut.displayString)"
         case .alreadyUsedBy(let actionName):
+            #if SILOQUY_REDESIGN
+            return "“\(actionName)” already uses \(shortcut.instructionLabel)."
+            #else
             return "Shortcut already used by \(actionName)"
+            #endif
         }
     }
 }
 
 enum ShortcutValidator {
     static func validationError(for shortcut: Shortcut, action: ShortcutAction) -> ShortcutValidationError? {
+        #if SILOQUY_REDESIGN
+        return ShortcutStore.devSettings.validationError(for: shortcut, action: action)
+        #else
+        if let error = keyValidationError(for: shortcut, action: action) { return error }
+        if let reservedAction = reservedActionConflicting(with: shortcut) {
+            return .alreadyUsedBy(reservedAction.displayName)
+        }
+        if let existingAction = storedActionConflicting(with: shortcut, excluding: action) {
+            return .alreadyUsedBy(existingAction.displayName)
+        }
+        return nil
+        #endif
+    }
+
+    static func keyValidationError(for shortcut: Shortcut, action: ShortcutAction) -> ShortcutValidationError? {
         if let error = userRecordingShortcutError(for: shortcut) {
             return error
         }
 
-        // Any action may be bound to a bare modifier — `ShortcutMonitor` has always
-        // dispatched them without caring which action they belong to. What keeps one from
-        // firing during ordinary typing is scope, not interruption: the enhancement toggle
-        // and cancel are `miniRecorderStoredActions`, monitored only while the recorder is
-        // on screen, so Right ⌥ is inert while you are typing an accented character.
-        //
-        // It has to be a single modifier, matching what the recorder will produce (#59).
+        // Single modifiers are unambiguous when released (#59).
         if shortcut.isModifierOnly, !shortcut.isSingleModifierOnly {
             return .plainKeyRequiresModifier
         }
 
-        if let reservedAction = reservedActionConflicting(with: shortcut) {
-            return .alreadyUsedBy(reservedAction.displayName)
+        #if SILOQUY_REDESIGN
+        if shortcut == .key(keyCode: UInt16(kVK_ANSI_LeftBracket), modifierFlags: .command) {
+            return .alreadyUsedBy("Back")
         }
+        // Keep global paste, retry, and language switches out of ordinary typing.
+        if shortcut.isModifierOnly {
+            if ShortcutAction.globalUtilityActions.contains(action) { return .requiresKeyCombination }
+            if case .dictationLanguage = action { return .requiresKeyCombination }
+        }
+        #endif
 
         if systemReservedShortcuts.contains(where: { $0.conflicts(with: shortcut) }) {
             return .reservedBySystem
-        }
-
-        if let existingAction = storedActionConflicting(with: shortcut, excluding: action) {
-            return .alreadyUsedBy(existingAction.displayName)
         }
 
         return nil
@@ -75,6 +98,7 @@ enum ShortcutValidator {
         }
     }
 
+    #if !SILOQUY_REDESIGN
     private static func storedActionConflicting(with candidate: Shortcut, excluding actionToIgnore: ShortcutAction) -> ShortcutAction? {
         for action in allStoredActions where action != actionToIgnore {
             guard let existingShortcut = ShortcutStore.shortcut(for: action) else {
@@ -90,7 +114,7 @@ enum ShortcutValidator {
     }
 
     private static func reservedActionConflicting(with shortcut: Shortcut) -> ShortcutAction? {
-        for (action, reservedShortcut) in reservedMiniRecorderShortcuts {
+        for (action, reservedShortcut) in ShortcutStore.promptShortcuts {
             if reservedShortcut.conflicts(with: shortcut) {
                 return action
             }
@@ -101,27 +125,12 @@ enum ShortcutValidator {
 
     private static var allStoredActions: [ShortcutAction] {
         ShortcutAction.legacyKeyboardShortcutActions +
-            PowerModeManager.shared.configurations.map { ShortcutAction.powerMode($0.id) } +
             // Language shortcuts were absent here, so the same chord could be bound to
             // two languages, or to a language and to recording, with no conflict
             // reported — and both monitors then fired on a single press.
             DictationLanguage.available.map { ShortcutAction.dictationLanguage($0.id) }
     }
-
-    private static var reservedMiniRecorderShortcuts: [(ShortcutAction, Shortcut)] {
-        digitKeyCodes.enumerated().flatMap { index, keyCode in
-            [
-                (
-                    ShortcutAction.miniRecorderPrompt(index),
-                    Shortcut.key(keyCode: keyCode, modifierFlags: [.command])
-                ),
-                (
-                    ShortcutAction.miniRecorderPowerMode(index),
-                    Shortcut.key(keyCode: keyCode, modifierFlags: [.option])
-                )
-            ]
-        }
-    }
+    #endif
 
     private static var systemReservedShortcuts: [Shortcut] {
         commonEditAndAppShortcuts +
@@ -245,18 +254,5 @@ enum ShortcutValidator {
         UInt16(kVK_ANSI_KeypadMinus),
         UInt16(kVK_ANSI_KeypadPlus),
         UInt16(kVK_ANSI_KeypadEquals)
-    ]
-
-    private static let digitKeyCodes: [UInt16] = [
-        UInt16(kVK_ANSI_1),
-        UInt16(kVK_ANSI_2),
-        UInt16(kVK_ANSI_3),
-        UInt16(kVK_ANSI_4),
-        UInt16(kVK_ANSI_5),
-        UInt16(kVK_ANSI_6),
-        UInt16(kVK_ANSI_7),
-        UInt16(kVK_ANSI_8),
-        UInt16(kVK_ANSI_9),
-        UInt16(kVK_ANSI_0)
     ]
 }

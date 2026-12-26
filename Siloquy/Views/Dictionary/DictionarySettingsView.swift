@@ -30,6 +30,32 @@ struct DictionarySettingsView: View {
         }
     }
     
+    #if SILOQUY_REDESIGN
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Picker("Dictionary", selection: $selectedSection) {
+                Text("Replacements").tag(DictionarySection.replacements)
+                Text("Vocabulary").tag(DictionarySection.spellings)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .frame(width: 280, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+            switch selectedSection {
+            case .replacements:
+                WordReplacementView()
+            case .spellings:
+                VocabularyView(whisperPrompt: whisperPrompt)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: 940, alignment: .leading)
+        .padding(.horizontal, 34)
+        .padding(.vertical, 24)
+        .frame(maxWidth: .infinity)
+    }
+    #else
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
@@ -112,6 +138,7 @@ struct DictionarySettingsView: View {
             }
         }
     }
+    #endif
 }
 
 struct SectionCard: View {

@@ -11,8 +11,8 @@ PROVISIONING_PROFILE_SPECIFIER =
 // Entitlements are set via absolute path in the Makefile command line
 // (relative paths break SPM package targets that resolve from their own source root)
 
-// Add LOCAL_BUILD compilation flag so Swift code can use #if LOCAL_BUILD
-SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) LOCAL_BUILD
+// LOCAL_BUILD isolates app data and system integration. SILOQUY_REDESIGN opts into the new workflow.
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) LOCAL_BUILD SILOQUY_REDESIGN
 
 // Apple Silicon only — Intel is not supported
 ARCHS = arm64
@@ -24,6 +24,5 @@ VALID_ARCHS = arm64
 PRODUCT_BUNDLE_IDENTIFIER = com.victorrodrigues.siloquy.dev
 INFOPLIST_KEY_CFBundleDisplayName = Siloquy Dev
 
-// Distinct dev-build app icon (red DEV banner) so it is obvious at a
-// glance which build is running. Release keeps the default AppIcon.
+// Waveform icon for Dev. AppDelegate adds the native DEV badge in the Dock.
 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon-Dev

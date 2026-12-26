@@ -16,6 +16,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// deliberate launch still shows the app while background launches stay hidden.
     private var revealSuppressedWindowOnActivation = false
 
+    #if SILOQUY_REDESIGN
+    weak var setupLaunch: SetupProgress.Launch?
+
+    func applicationWillTerminate(_ notification: Notification) {
+        CursorPaster.restoreBeforeQuit()
+        TranscriptionAutoCleanupService.shared.removeInterruptedTemporaryAudio()
+    }
+    #endif
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Definitive login-item launch signal (legacy Apple event). Reliable when present,
         // but SMAppService/launchd and reboot state-restoration launches frequently omit
@@ -28,14 +37,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }()
 
-        // Hide Dock Icon (menu-bar-only) means the app should never start with a Dock
-        // icon, regardless of how the launch happened — the launch type only decides
-        // whether the main window is revealed (see applicationDidBecomeActive).
+        // Dev opens a window on a manual launch. Switching to accessory and
+        // immediately back to regular can leave a second tile in the Dock.
+        // MenuBarManager still hides the Dock icon when that window closes.
+        #if LOCAL_BUILD
+        guard launchedAsLoginItem else { return }
+        #endif
         let isMenuBarOnly = UserDefaults.standard.bool(forKey: "IsMenuBarOnly")
 
         // Only suppress the post-onboarding main window. If onboarding isn't finished,
         // launch normally so the onboarding flow stays visible.
-        guard UserDefaults.standard.bool(forKey: "hasCompletedOnboarding") else { return }
+        guard SetupProgress.isComplete else { return }
         guard launchedAsLoginItem || isMenuBarOnly else { return }
 
         // Start in the background — no main window, no Dock icon (only the menu-bar
@@ -112,7 +124,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         
         NSApplication.shared.activate(ignoringOtherApps: true)
-        
+        #if SILOQUY_REDESIGN
+        // The launch window may still be checking speech. The workspace
+        // hasn't subscribed to file-open notifications yet.
+        if setupLaunch?.checking == true {
+            pendingOpenFileURL = url
+            return
+        }
+        #endif
+
         if WindowManager.shared.currentMainWindow() == nil {
             // Cold start: do NOT create a window here to avoid extra window/tab.
             // Defer to SwiftUI’s WindowGroup-created ContentView and let it process this later.

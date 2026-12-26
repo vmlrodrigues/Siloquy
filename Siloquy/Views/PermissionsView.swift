@@ -3,105 +3,6 @@ import AVFoundation
 import Cocoa
 import CoreGraphics
 
-class PermissionManager: ObservableObject {
-    @Published var audioPermissionStatus = AVCaptureDevice.authorizationStatus(for: .audio)
-    @Published var isAccessibilityEnabled = false
-    @Published var isScreenRecordingEnabled = false
-    @Published var isInputMonitoringEnabled = false
-    @Published var isKeyboardShortcutSet = false
-    
-    init() {
-        // Start observing system events that might indicate permission changes
-        setupNotificationObservers()
-        
-        // Initial permission checks
-        checkAllPermissions()
-    }
-    
-    
-    deinit {
-        NotificationCenter.default.removeObserver(self)
-    }
-    
-    private func setupNotificationObservers() {
-        // Only observe when app becomes active, as this is a likely time for permissions to have changed
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(applicationDidBecomeActive),
-            name: NSApplication.didBecomeActiveNotification,
-            object: nil
-        )
-    }
-    
-    @objc private func applicationDidBecomeActive() {
-        checkAllPermissions()
-    }
-    
-    func checkAllPermissions() {
-        checkAccessibilityPermissions()
-        checkScreenRecordingPermission()
-        checkInputMonitoringPermission()
-        checkAudioPermissionStatus()
-        checkKeyboardShortcut()
-    }
-    
-    func checkAccessibilityPermissions() {
-        let options: NSDictionary = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false]
-        let accessibilityEnabled = AXIsProcessTrustedWithOptions(options)
-        DispatchQueue.main.async {
-            self.isAccessibilityEnabled = accessibilityEnabled
-        }
-    }
-    
-    func checkScreenRecordingPermission() {
-        DispatchQueue.main.async {
-            self.isScreenRecordingEnabled = CGPreflightScreenCaptureAccess()
-        }
-    }
-
-    func requestScreenRecordingPermission() {
-        CGRequestScreenCaptureAccess()
-    }
-
-    func checkInputMonitoringPermission() {
-        DispatchQueue.main.async {
-            // Use a real tap attempt rather than CGPreflightListenEventAccess(),
-            // which returns true as a false positive on macOS 26.
-            let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
-            let tap = CGEvent.tapCreate(
-                tap: .cgSessionEventTap,
-                place: .headInsertEventTap,
-                options: .defaultTap,
-                eventsOfInterest: mask,
-                callback: { _, _, event, _ in Unmanaged.passUnretained(event) },
-                userInfo: nil
-            )
-            if let tap { CFMachPortInvalidate(tap) }
-            self.isInputMonitoringEnabled = tap != nil
-        }
-    }
-    
-    func checkAudioPermissionStatus() {
-        DispatchQueue.main.async {
-            self.audioPermissionStatus = AVCaptureDevice.authorizationStatus(for: .audio)
-        }
-    }
-    
-    func requestAudioPermission() {
-        AVCaptureDevice.requestAccess(for: .audio) { granted in
-            DispatchQueue.main.async {
-                self.audioPermissionStatus = granted ? .authorized : .denied
-            }
-        }
-    }
-    
-    func checkKeyboardShortcut() {
-        DispatchQueue.main.async {
-            self.isKeyboardShortcutSet = ShortcutStore.shortcut(for: .primaryRecording) != nil
-        }
-    }
-}
-
 struct PermissionCard: View {
     let icon: String
     let title: String
@@ -209,123 +110,194 @@ struct PermissionCard: View {
 }
 
 struct PermissionsView: View {
-    @EnvironmentObject private var recordingShortcutManager: RecordingShortcutManager
-    @StateObject private var permissionManager = PermissionManager()
-    
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 32) {
-                // Header
-                CompactHeroSection(
-                    icon: "shield.lefthalf.filled",
-                    title: "App Permissions",
-                    description: "Siloquy requires the following permissions to function properly"
-                )
-                
-                // Permission Cards
-                VStack(spacing: 16) {
-                    // Keyboard Shortcut Permission
-                    PermissionCard(
-                        icon: "keyboard",
-                        title: "Keyboard Shortcut",
-                        description: "Set up a keyboard shortcut to use Siloquy anywhere",
-                        isGranted: recordingShortcutManager.isShortcutConfigured,
-                        buttonTitle: "Configure Shortcut",
-                        buttonAction: {
-                            NotificationCenter.default.post(
-                                name: .navigateToDestination,
-                                object: nil,
-                                userInfo: ["destination": "Settings"]
-                            )
-                        },
-                        checkPermission: { permissionManager.checkKeyboardShortcut() }
-                    )
-                    
-                    // Audio Permission
-                    PermissionCard(
-                        icon: "mic",
-                        title: "Microphone Access",
-                        description: "Allow Siloquy to record your voice for transcription",
-                        isGranted: permissionManager.audioPermissionStatus == .authorized,
-                        buttonTitle: permissionManager.audioPermissionStatus == .notDetermined ? "Request Permission" : "Open System Settings",
-                        buttonAction: {
-                            if permissionManager.audioPermissionStatus == .notDetermined {
-                                permissionManager.requestAudioPermission()
-                            } else {
-                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
-                                    NSWorkspace.shared.open(url)
-                                }
-                            }
-                        },
-                        checkPermission: { permissionManager.checkAudioPermissionStatus() }
-                    )
-                    
-                    // Accessibility Permission
-                    PermissionCard(
-                        icon: "hand.raised",
-                        title: "Accessibility Access",
-                        description: "Allow Siloquy to paste transcribed text directly at your cursor position",
-                        isGranted: permissionManager.isAccessibilityEnabled,
-                        buttonTitle: "Open System Settings",
-                        buttonAction: {
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                                NSWorkspace.shared.open(url)
-                            }
-                        },
-                        checkPermission: { permissionManager.checkAccessibilityPermissions() },
-                        infoTipMessage: "Siloquy uses Accessibility permissions to paste the transcribed text directly into other applications at your cursor's position. This allows for a seamless dictation experience across your Mac."
-                    )
-                    
-                    // Screen Recording Permission
-                    PermissionCard(
-                        icon: "rectangle.on.rectangle",
-                        title: "Screen Recording Access",
-                        description: "Allow Siloquy to understand context from your screen for transcript Enhancement",
-                        isGranted: permissionManager.isScreenRecordingEnabled,
-                        buttonTitle: "Request Permission",
-                        buttonAction: {
-                            permissionManager.requestScreenRecordingPermission()
-                            // After requesting, open system preferences as fallback
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                                NSWorkspace.shared.open(url)
-                            }
-                        },
-                        checkPermission: { permissionManager.checkScreenRecordingPermission() },
-                        infoTipMessage: "Siloquy captures on-screen text to understand the context of your voice input, which significantly improves transcription accuracy. Your privacy is important: this data is processed locally and is not stored."
-                    )
+    @State private var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
+    @State private var access = DictationAccess.read()
+    @StateObject private var guide = AccessibilityGuide()
+    #if SILOQUY_REDESIGN
+    @State private var showShortcutHelp = false
+    @ObservedObject private var shortcuts = DevShortcutHints.shared
+    #endif
 
-                    // Input Monitoring Permission
-                    PermissionCard(
-                        icon: "keyboard",
-                        title: "Input Monitoring",
-                        description: "Lets Siloquy detect your recording shortcut while another app is in focus",
-                        isGranted: permissionManager.isInputMonitoringEnabled,
-                        buttonTitle: "Open System Settings",
-                        buttonAction: {
-                            // CGRequestListenEventAccess() prompts (when undetermined) and
-                            // registers the app in System Settings → Input Monitoring. Don't
-                            // create an event tap first — an active tap succeeds via
-                            // Accessibility and marks ListenEvent "determined", making this a
-                            // no-op so the app never appears in the list.
-                            CGRequestListenEventAccess()
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
-                                NSWorkspace.shared.open(url)
-                            }
-                        },
-                        checkPermission: { permissionManager.checkInputMonitoringPermission() },
-                        infoTipMessage: "Siloquy detects your recording shortcut while another app is frontmost. Accessibility usually covers this — if your shortcut doesn't fire in other apps, click the + in System Settings → Input Monitoring and add Siloquy. Siloquy only watches for its configured shortcut key; it does not log keystrokes."
-                    )
+    private var accessDetail: String {
+        if access.awaitingKeystrokes { return access.detail }
+        if !access.allowed && guide.settingsUnavailable {
+            return "Couldn’t open Settings. Go to System Settings → Privacy & Security → \(access.pane.title)."
+        }
+        #if SILOQUY_REDESIGN
+        if access.allowed && shortcuts.recording != nil && !shortcuts.available {
+            return "The recording shortcut is inactive. You can start dictation from the menu bar."
+        }
+        #endif
+        return access.detail
+    }
+
+    private var accessAction: String {
+        if guide.settingsUnavailable { return "Retry Settings" }
+        if access.limited { return "Review access…" }
+        if guide.needsWalkthrough(for: access) { return "Review the steps…" }
+        if guide.requested { return "Reopen Settings with guide" }
+        return "Open System Settings"
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                permissionRow(
+                    "Microphone", icon: "mic",
+                    detail: "Record your voice during dictation. You can import audio without this.",
+                    allowed: microphone == .authorized,
+                    actionTitle: microphone == .notDetermined ? "Allow" : "Open Settings"
+                ) {
+                    guide.hideGuide()
+                    if microphone == .notDetermined {
+                        Task {
+                            _ = await AVCaptureDevice.requestAccess(for: .audio)
+                            refresh()
+                        }
+                    } else {
+                        openSettings("Microphone")
+                    }
+                }
+
+                permissionRow(
+                    access.pane.title, icon: "keyboard",
+                    detail: accessDetail,
+                    allowed: access.approved, actionTitle: accessAction
+                ) {
+                    guide.begin($access)
+                }
+                if access.needsOverrideChoice {
+                    if !guide.needsWalkthrough(for: access) { OverrideStepsButton(action: guide.preview) }
+                    if !access.limited && guide.requested {
+                        PickerDirections(picker: guide.picker)
+                    }
+                }
+            } header: {
+                Text("Voice and typing")
+            } footer: {
+                if access.pane == .protectionOverride && access.allowed {
+                    Text("To check automatic paste, dictate into a blank TextEdit document. The test in setup only checks recording inside Siloquy.")
+                } else if !access.approved && (!access.needsOverrideChoice || access.limited) {
+                    if guide.requested || access.limited {
+                        Text(access.manualSteps)
+                    } else {
+                        Text("You can also record from the menu bar and choose Copy when you finish.")
+                    }
                 }
             }
-            .padding(24)
+
+            #if SILOQUY_REDESIGN
+            Section {
+                LabeledContent("Guided setup") {
+                    Button("Set up dictation…") {
+                        NotificationCenter.default.post(name: .replaySetup, object: nil)
+                    }
+                }
+                Link("How permissions work on your Mac", destination: SiloquyGuide.permissions.url)
+            } footer: {
+                Text("Check permissions, choose a language and try dictating a sentence.")
+            }
+            #endif
+
+            #if SILOQUY_REDESIGN && (LOCAL_BUILD || SILOQUY_PRIVATE_BETA)
+            if access.pane == .protectionOverride {
+                Section {
+                    DisclosureGroup("Shortcut and paste diagnostics") {
+                        LabeledContent("All apps", value: access.allApps.map { $0 ? "Yes" : "No" } ?? "Unknown")
+                        LabeledContent("App control reported by macOS", value: access.trusted ? "Yes" : "No")
+                        LabeledContent("Simulated keystrokes allowed", value: access.canPost == true ? "Yes" : "No")
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            LabeledContent("Global shortcut listener",
+                                           value: ShortcutEventSource.app.hasActiveTap ? "Active" : "Inactive")
+                        }
+                    }
+                }
+            }
+            #endif
+
+            if access.allowed && access.pane != .protectionOverride {
+                Section {
+                    #if SILOQUY_REDESIGN
+                    DisclosureGroup(isExpanded: $showShortcutHelp) {
+                        shortcutHelp
+                    } label: {
+                        Text("Shortcut not working in another app?")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .onTapGesture { showShortcutHelp.toggle() }
+                    }
+                    #else
+                    DisclosureGroup("Shortcut not working in another app?") { shortcutHelp }
+                    #endif
+                }
+            }
         }
-        .background(Color(NSColor.controlBackgroundColor))
-        .onAppear {
-            permissionManager.checkAllPermissions()
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .modifier(OverrideWalkthrough(guide: guide, access: $access))
+        .onAppear(perform: refresh)
+        .task(id: access.awaitingKeystrokes) {
+            while access.awaitingKeystrokes && !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                AccessibilityGuide.update($access, with: .read())
+            }
+        }
+        .onDisappear { guide.dismiss() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refresh()
+        }
+    }
+
+    private func permissionRow(
+        _ title: String, icon: String, detail: String, allowed: Bool,
+        actionTitle: String, action: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.title2)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(detail)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            if allowed {
+                Label("Allowed", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            } else {
+                Button(actionTitle, action: action)
+                    #if SILOQUY_REDESIGN
+                    .accessibilityLabel("\(actionTitle) for \(title)")
+                    #endif
+            }
+        }
+        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder private var shortcutHelp: some View {
+        Text("Try your shortcut in a text editor first. If it only works inside Siloquy, add this app to Input Monitoring in System Settings.")
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        Button("Open Input Monitoring") {
+            guide.hideGuide()
+            openSettings("ListenEvent")
+        }
+    }
+
+    private func refresh() {
+        microphone = AVCaptureDevice.authorizationStatus(for: .audio)
+        access = .read()
+    }
+
+    private func openSettings(_ pane: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)") {
+            NSWorkspace.shared.open(url)
         }
     }
 }
 
 #Preview {
     PermissionsView()
-} 
+}

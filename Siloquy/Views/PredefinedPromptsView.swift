@@ -1,3 +1,4 @@
+#if !SILOQUY_REDESIGN
 import SwiftUI
 
 struct PredefinedPromptsView: View {
@@ -88,3 +89,4 @@ struct PredefinedTemplateButton: View {
         Color(NSColor.shadowColor).opacity(0.25)
     }
 }
+#endif

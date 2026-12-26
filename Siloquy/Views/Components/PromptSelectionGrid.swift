@@ -1,3 +1,4 @@
+#if !SILOQUY_REDESIGN
 import SwiftUI
 
 /// A reusable grid component for selecting prompts with a plus button to add new ones
@@ -80,3 +81,4 @@ struct PromptSelectionGrid: View {
         }
     }
 }
+#endif

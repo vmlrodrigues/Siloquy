@@ -2,10 +2,7 @@ import SwiftUI
 
 /// The "use this model" control on a model card.
 ///
-/// Replaces a global "Set as Default". With a model per dictation language, assigning
-/// one is always assigning it *to a language* — Parakeet is the default for English and
-/// meaningless for Portuguese — so the button names the language it will apply to
-/// rather than implying the choice is global.
+/// The button names the language that will use the model.
 struct ModelLanguageAssignment: View {
     let model: any TranscriptionModel
 
@@ -14,7 +11,9 @@ struct ModelLanguageAssignment: View {
     var body: some View {
         let language = languages.current
 
-        if !language.isSupported(by: model) {
+        if let required = language.requiredModelName, model.name != required {
+            EmptyView()
+        } else if !language.isSupported(by: model) {
             // Offering the button would be a trap: assigning it would either fail or
             // silently fall back to a language the user did not ask for.
             Text("No \(language.nativeName)")

@@ -8,9 +8,23 @@ import Foundation
 /// real store. Only on-disk data is sandboxed: logging subsystems, the Keychain
 /// service id, and the iCloud container keep the release identifier.
 ///
-/// Note: the Parakeet model lives in FluidAudio's own cache, not here, so the dev
-/// sandbox does not trigger a model re-download.
 enum AppContainer {
+    #if LOCAL_BUILD
+    static let displayName = "Siloquy Dev"
+    #else
+    static let displayName = "Siloquy"
+    #endif
+
+    // Keep existing production paths while isolating mutable files during development.
+    static let assetDirectory: String = {
+        #if LOCAL_BUILD
+        return directoryName
+        #else
+        return "Siloquy"
+        #endif
+    }()
+
+
     /// Directory name under ~/Library/Application Support for this build's data.
     static let directoryName: String = {
         #if LOCAL_BUILD

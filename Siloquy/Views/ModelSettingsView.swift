@@ -2,16 +2,20 @@ import SwiftUI
 
 struct ModelSettingsView: View {
     @ObservedObject var whisperPrompt: WhisperPrompt
-    @AppStorage("SelectedLanguage") private var selectedLanguage: String = "en"
     @AppStorage("IsTextFormattingEnabled") private var isTextFormattingEnabled = true
     @AppStorage(PunctuationCleanupMode.userDefaultsKey) private var punctuationCleanupModeRaw = PunctuationCleanupMode.current().rawValue
     @AppStorage("LowercaseTranscription") private var lowercaseTranscription = false
-    @AppStorage("IsVADEnabled") private var isVADEnabled = true
     @AppStorage("AppendTrailingSpace") private var appendTrailingSpace = true
+    #if SILOQUY_REDESIGN
+    @ObservedObject private var languages = DictationLanguageManager.shared
+    #else
+    @AppStorage("SelectedLanguage") private var selectedLanguage: String = "en"
+    @AppStorage("IsVADEnabled") private var isVADEnabled = true
     @AppStorage("PrewarmModelOnWake") private var prewarmModelOnWake = true
     @AppStorage("showLiveTextPreview") private var showLiveTextPreview = false
     @State private var customPrompt: String = ""
     @State private var isEditing: Bool = false
+    #endif
 
     private var punctuationCleanupMode: Binding<PunctuationCleanupMode> {
         Binding(
@@ -27,6 +31,7 @@ struct ModelSettingsView: View {
 
     var body: some View {
         Form {
+            #if !SILOQUY_REDESIGN
             Section {
                 VStack(alignment: .leading, spacing: 8) {
                     if isEditing {
@@ -62,6 +67,30 @@ struct ModelSettingsView: View {
                 }
             }
 
+            #endif
+            #if SILOQUY_REDESIGN
+            Section {
+                Toggle("Add paragraph breaks", isOn: $isTextFormattingEnabled)
+                Picker("Punctuation", selection: punctuationCleanupMode) {
+                    ForEach(PunctuationCleanupMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                Toggle("Use lowercase", isOn: $lowercaseTranscription)
+            } header: {
+                Text("Formatting")
+            } footer: {
+                Text("Punctuation and lowercase apply to Original. Writing tools handle their own formatting.")
+            }
+            if languages.current == .english {
+                Section("English dictation") {
+                    FillerWordsSettingsView()
+                }
+            }
+            Section("Pasting") {
+                Toggle("Add a space after pasted text", isOn: $appendTrailingSpace)
+            }
+            #else
             Section {
                 Toggle(isOn: $isTextFormattingEnabled) {
                     HStack(spacing: 4) {
@@ -131,13 +160,16 @@ struct ModelSettingsView: View {
             } header: {
                 Text("Advanced")
             }
+            #endif
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        #if !SILOQUY_REDESIGN
         .onChange(of: selectedLanguage) { oldValue, newValue in
             if isEditing {
                 customPrompt = whisperPrompt.getLanguagePrompt(for: selectedLanguage)
             }
         }
+        #endif
     }
 }

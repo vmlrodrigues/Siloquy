@@ -7,6 +7,9 @@ struct AppNotificationView: View {
     let onClose: () -> Void
     let onTap: (() -> Void)?
     var actionButton: (label: String, action: () -> Void)? = nil
+    #if SILOQUY_REDESIGN
+    var secondaryButton: (label: String, action: () -> Void)?
+    #endif
     
     @State private var progress: Double = 1.0
     @State private var timer: Timer?
@@ -55,21 +58,10 @@ struct AppNotificationView: View {
                 
                 Spacer()
 
-                if let actionButton {
-                    Button(action: {
-                        actionButton.action()
-                        onClose()
-                    }) {
-                        Text(actionButton.label)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(type.iconColor)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(type.iconColor.opacity(0.15))
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                }
+                if let actionButton { button(actionButton) }
+                #if SILOQUY_REDESIGN
+                if let secondaryButton { button(secondaryButton) }
+                #endif
 
                 Button(action: onClose) {
                     Image(systemName: "xmark")
@@ -140,6 +132,22 @@ struct AppNotificationView: View {
         }
     }
     
+    private func button(_ item: (label: String, action: () -> Void)) -> some View {
+        Button {
+            onClose()
+            item.action()
+        } label: {
+            Text(item.label)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(type.iconColor)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(type.iconColor.opacity(0.15))
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+    }
+
     private func startProgressTimer() {
         let updateInterval: TimeInterval = 0.1
         let totalSteps = duration / updateInterval

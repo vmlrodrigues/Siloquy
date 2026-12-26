@@ -27,11 +27,9 @@ final class DictationLanguageShortcutManager {
             object: nil,
             queue: .main
         ) { [weak self] notification in
-            guard
-                let action = notification.object as? ShortcutAction,
-                case .dictationLanguage = action
-            else {
-                return
+            // A reset can update several bindings at once (no action).
+            if let action = notification.object as? ShortcutAction {
+                guard case .dictationLanguage = action else { return }
             }
             Task { @MainActor in self?.refreshShortcuts() }
         }
@@ -65,24 +63,16 @@ final class DictationLanguageShortcutManager {
             return
         }
 
-        let shortcuts = manager.enabled.reduce(into: [ShortcutAction: Shortcut]()) { result, language in
-            let action = ShortcutAction.dictationLanguage(language.id)
-            if let shortcut = ShortcutStore.shortcut(for: action) {
-                result[action] = shortcut
-            }
-        }
+        let shortcuts = ShortcutStore.shortcuts(for: manager.enabled.map { .dictationLanguage($0.id) })
 
-        guard !shortcuts.isEmpty else {
-            shortcutMonitor.stop()
-            return
-        }
+        guard !shortcutMonitor.matches(shortcuts) else { return }
 
         shortcutMonitor.start(
             shortcuts: shortcuts,
             interruptibleActions: [],
-            onKeyDown: { action, _ in
+            onKeyDown: { [weak self] action, _ in
                 Task { @MainActor in
-                    guard case .dictationLanguage(let locale) = action else { return }
+                    guard self != nil, case .dictationLanguage(let locale) = action else { return }
                     DictationLanguageManager.shared.select(id: locale)
                 }
             },

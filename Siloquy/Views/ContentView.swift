@@ -9,14 +9,28 @@ enum ViewType: String, CaseIterable, Identifiable {
     case history = "History"
     case models = "Dictation Models"
     case enhancement = "AI Enhancement"
-    case powerMode = "Power Mode"
     case permissions = "Permissions"
     case audioInput = "Audio Input"
     case dictionary = "Dictionary"
     case settings = "Settings"
     case license = "About Siloquy"
+    #if SILOQUY_REDESIGN
+    case shortcuts = "Keyboard shortcuts"
+    case retention = "History and privacy"
+    case maintenance = "Backup and diagnostics"
+    #endif
 
     var id: String { rawValue }
+
+    // Existing menu items, import handlers and file-open events use these names.
+    init?(destination: String) {
+        switch destination {
+        case "AI Models": self = .models
+        case "VoiceInk Pro", "Siloquy Pro": self = .license
+        case "Enhancement": self = .enhancement
+        default: self.init(rawValue: destination)
+        }
+    }
 
     var icon: String {
         switch self {
@@ -25,12 +39,16 @@ enum ViewType: String, CaseIterable, Identifiable {
         case .history: return "doc.text.fill"
         case .models: return "brain.head.profile"
         case .enhancement: return "wand.and.stars"
-        case .powerMode: return "sparkles.square.fill.on.square"
         case .permissions: return "shield.fill"
         case .audioInput: return "mic.fill"
         case .dictionary: return "character.book.closed.fill"
         case .settings: return "gearshape.fill"
         case .license: return "info.circle.fill"
+        #if SILOQUY_REDESIGN
+        case .shortcuts: return "keyboard"
+        case .retention: return "lock"
+        case .maintenance: return "externaldrive"
+        #endif
         }
     }
 }
@@ -55,27 +73,27 @@ struct VisualEffectView: NSViewRepresentable {
 
 struct ContentView: View {
     private let logger = Logger(subsystem: "com.victorrodrigues.siloquy", category: "ContentView")
-    @Environment(\.modelContext) private var modelContext
-    @Environment(\.colorScheme) private var colorScheme
-    @EnvironmentObject private var engine: VoiceInkEngine
     @EnvironmentObject private var whisperModelManager: WhisperModelManager
-    @EnvironmentObject private var transcriptionModelManager: TranscriptionModelManager
-    @EnvironmentObject private var recordingShortcutManager: RecordingShortcutManager
-    @AppStorage("powerModeUIFlag") private var powerModeUIFlag = false
+    #if !SILOQUY_REDESIGN
     @State private var selectedView: ViewType? = .metrics
-    let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
-    @StateObject private var licenseViewModel = LicenseViewModel()
-
-    private var visibleViewTypes: [ViewType] {
-        ViewType.allCases.filter { viewType in
-            if viewType == .powerMode {
-                return powerModeUIFlag
-            }
-            return true
-        }
-    }
+    #endif
 
     var body: some View {
+        #if SILOQUY_REDESIGN
+        DevWorkspace { detailView(for: $0) }
+        #else
+        workspace
+            .onReceive(NotificationCenter.default.publisher(for: .navigateToDestination)) { notification in
+                guard let name = notification.userInfo?["destination"] as? String,
+                      let destination = ViewType(destination: name) else { return }
+                logger.notice("navigateToDestination received: \(name, privacy: .public)")
+                selectedView = destination
+            }
+        #endif
+    }
+
+    #if !SILOQUY_REDESIGN
+    private var workspace: some View {
         NavigationSplitView {
             List(selection: $selectedView) {
                 Section {
@@ -97,7 +115,7 @@ struct ContentView: View {
                     .padding(.vertical, 4)
                 }
 
-                ForEach(visibleViewTypes) { viewType in
+                ForEach(ViewType.allCases) { viewType in
                     Section {
                         NavigationLink(value: viewType) {
                             SidebarItemView(viewType: viewType)
@@ -129,56 +147,49 @@ struct ContentView: View {
         .onDisappear {
             logger.notice("ContentView disappeared")
         }
-        .onReceive(NotificationCenter.default.publisher(for: .navigateToDestination)) { notification in
-            if let destination = notification.userInfo?["destination"] as? String {
-                logger.notice("navigateToDestination received: \(destination, privacy: .public)")
-                switch destination {
-                case "Settings":
-                    selectedView = .settings
-                case "AI Models":
-                    selectedView = .models
-                case "VoiceInk Pro":
-                    selectedView = .license
-                case "History":
-                    selectedView = .history
-                case "Permissions":
-                    selectedView = .permissions
-                case "Enhancement":
-                    selectedView = .enhancement
-                case "Transcribe Audio":
-                    selectedView = .transcribeAudio
-                case "Power Mode":
-                    selectedView = .powerMode
-                default:
-                    break
-                }
-            }
-        }
     }
-    
+    #endif
+
     @ViewBuilder
     private func detailView(for viewType: ViewType) -> some View {
         switch viewType {
         case .metrics:
             MetricsView()
         case .models:
+            #if SILOQUY_REDESIGN
+            ModelSettingsView(whisperPrompt: whisperModelManager.whisperPrompt)
+            #else
             ModelManagementView()
+            #endif
         case .enhancement:
             EnhancementSettingsView()
         case .transcribeAudio:
             AudioTranscribeView()
         case .history:
             InlineHistoryView()
-        case .audioInput:
-            AudioInputSettingsView()
         case .dictionary:
             DictionarySettingsView(whisperPrompt: whisperModelManager.whisperPrompt)
-        case .powerMode:
-            PowerModeView()
+        #if SILOQUY_REDESIGN
+        case .settings, .audioInput:
+            DevRecordingSettings()
+        case .shortcuts:
+            DevKeyboardShortcuts()
+        case .retention:
+            DevRetentionSettings()
+        case .maintenance:
+            DevMaintenanceSettings()
+        #else
         case .settings:
             SettingsView()
+        case .audioInput:
+            AudioInputSettingsView()
+        #endif
         case .license:
+            #if SILOQUY_REDESIGN
+            DevAbout()
+            #else
             LicenseManagementView()
+            #endif
         case .permissions:
             PermissionsView()
         }

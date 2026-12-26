@@ -15,7 +15,8 @@ class NotificationManager {
         type: AppNotificationView.NotificationType,
         duration: TimeInterval = 3.0,
         onTap: (() -> Void)? = nil,
-        actionButton: (label: String, action: () -> Void)? = nil
+        actionButton: (label: String, action: () -> Void)? = nil,
+        secondaryButton: (label: String, action: () -> Void)? = nil
     ) {
         dismissTimer?.invalidate()
         dismissTimer = nil
@@ -30,7 +31,7 @@ class NotificationManager {
             SoundManager.shared.playEscSound()
         }
         
-        let notificationView = AppNotificationView(
+        var notificationView = AppNotificationView(
             title: title,
             type: type,
             duration: duration,
@@ -42,6 +43,9 @@ class NotificationManager {
             onTap: onTap,
             actionButton: actionButton
         )
+        #if SILOQUY_REDESIGN
+        notificationView.secondaryButton = secondaryButton
+        #endif
         let hostingController = NSHostingController(rootView: notificationView)
         let size = hostingController.view.fittingSize
 
@@ -116,4 +120,4 @@ class NotificationManager {
 
         })
     }
-} 
+}

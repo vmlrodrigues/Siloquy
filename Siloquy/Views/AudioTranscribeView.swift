@@ -8,8 +8,15 @@ struct AudioTranscribeView: View {
     @EnvironmentObject private var enhancementService: AIEnhancementService
     @StateObject private var transcriptionManager = AudioTranscriptionManager.shared
     @State private var isDropTargeted = false
+    #if SILOQUY_REDESIGN
+    @Environment(\.workspaceNavigation) private var navigation
+    @ObservedObject private var languages = DictationLanguageManager.shared
+    @EnvironmentObject private var ai: AIService
+    @State private var confirmClear = false
+    #else
     @State private var isEnhancementEnabled = false
     @State private var selectedPromptId: UUID?
+    #endif
     @State private var expandedItemId: UUID?
 
     var body: some View {
@@ -21,7 +28,17 @@ struct AudioTranscribeView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #if SILOQUY_REDESIGN
+        .background(Color.siloquyPaper)
+        .alert("Discard temporary transcripts?", isPresented: $confirmClear) {
+            Button("Cancel", role: .cancel) {}
+            Button("Clear list", role: .destructive) { clearList() }
+        } message: {
+            Text("Temporary results aren’t in History. Copy or save them before clearing this list. Your original files won’t change.")
+        }
+        #else
         .background(Color(NSColor.controlBackgroundColor))
+        #endif
         .onDrop(of: [.fileURL, .data, .audio, .movie], isTargeted: $isDropTargeted) { providers in
             handleDroppedFiles(providers)
             return true
@@ -48,6 +65,32 @@ struct AudioTranscribeView: View {
     // MARK: - Empty State
 
     private var emptyStateView: some View {
+        #if SILOQUY_REDESIGN
+        VStack(spacing: 16) {
+            Image(systemName: "waveform.badge.plus")
+                .font(.system(size: 36, weight: .medium))
+                .foregroundStyle(Color.siloquyAccent)
+                .accessibilityHidden(true)
+            Text("Drop audio or video here")
+                .font(.system(size: 30, weight: .semibold, design: .serif))
+                .foregroundStyle(Color.siloquyInk)
+            Text("Transcribe in \(languages.current.nativeName) on this Mac.")
+                .font(.title3).foregroundStyle(.secondary)
+            Button("Choose files…", action: selectFiles)
+                .buttonStyle(SetupAction())
+                .padding(.top, 6)
+            Text("You can review the files and choose the output before starting.")
+                .foregroundStyle(.secondary)
+        }
+        .padding(40)
+        .frame(maxWidth: 570)
+        .background(Color.siloquyAccent.opacity(isDropTargeted ? 0.09 : 0), in: .rect(cornerRadius: 22))
+        .overlay {
+            RoundedRectangle(cornerRadius: 22)
+                .strokeBorder(isDropTargeted ? Color.siloquyAccent : Color.secondary.opacity(0.4),
+                              style: StrokeStyle(lineWidth: 1.5, dash: [6]))
+        }
+        #else
         VStack(spacing: 0) {
             Spacer()
 
@@ -91,6 +134,7 @@ struct AudioTranscribeView: View {
             Spacer()
         }
         .padding()
+        #endif
     }
 
     // MARK: - Queue Form View
@@ -98,6 +142,27 @@ struct AudioTranscribeView: View {
     private var queueFormView: some View {
         VStack(spacing: 0) {
             topBar
+            #if SILOQUY_REDESIGN
+            if let setup = requiredSetup {
+                HStack {
+                    Text(setup.reason).foregroundStyle(.secondary)
+                    Button(setup.action) {
+                        if setup.needsLanguage {
+                            navigation?.wrappedValue.navigate(to: .languages)
+                        } else {
+                            navigation?.wrappedValue.show(.enhancement)
+                        }
+                    }
+                    .buttonStyle(.link)
+                }
+                .padding(.bottom, 12)
+            }
+            if transcriptionManager.hasTemporaryResults || DevRetentionPolicy.current == .history(minutes: 0) {
+                Text("Temporary results stay here until you clear the list or quit. Copy or save them to keep them.")
+                    .foregroundStyle(.secondary)
+                    .padding(.bottom, 12)
+            }
+            #endif
             Divider()
 
             Form {
@@ -141,6 +206,86 @@ struct AudioTranscribeView: View {
 
     // MARK: - Top Bar
 
+    #if SILOQUY_REDESIGN
+    private func clearList() {
+        transcriptionManager.clearAll()
+        expandedItemId = nil
+    }
+
+    private var fileOutput: FileOutput {
+        transcriptionManager.fileOutput ?? FileOutput(service: enhancementService)
+    }
+
+    private var outputUnavailable: Bool {
+        fileOutput.enhance && fileOutput.action(from: enhancementService.allPrompts) == nil
+    }
+
+    private var requiredSetup: (reason: String, action: String, needsLanguage: Bool)? {
+        if !languages.isReady(languages.current) {
+            return ("Set up \(languages.current.nativeName) before transcribing.", "Manage languages", true)
+        }
+        if outputUnavailable {
+            let translation = DictationLanguage.available.contains { $0.translationPromptID == fileOutput.promptID }
+            return ("Your previous file output is unavailable. Choose another output.",
+                    translation ? "Manage languages" : "Manage writing tools", translation)
+        }
+        if fileOutput.enhance && ai.gemmaService.needsSetup {
+            return ("Set up Gemma 4 E4B or choose Original.", "Manage writing tools", false)
+        }
+        return nil
+    }
+
+    private var topBar: some View {
+        let options = fileOutput
+        return HStack(spacing: 14) {
+            Button("Add files…", action: selectFiles)
+            Text("Language · \(languages.current.nativeName)").foregroundStyle(.secondary)
+            Spacer()
+            let prompts = enhancementService.allPrompts
+            let choices = DevOutputChoices(prompts)
+            Picker("File output", selection: Binding<UUID?>(
+                get: { options.enhance ? options.promptID : nil },
+                set: { id in transcriptionManager.fileOutput = FileOutput(enhance: id != nil, promptID: id) }
+            )) {
+                if outputUnavailable, let id = options.promptID {
+                    Text("Output unavailable").tag(Optional(id)).disabled(true)
+                }
+                Text("Original").tag(nil as UUID?)
+                ForEach(choices.ordered) { prompt in
+                    Text(prompt.devActionTitle).tag(Optional(prompt.id))
+                }
+            }
+            .frame(maxWidth: 290)
+            .disabled(transcriptionManager.isProcessingQueue)
+            .help("Applies only to this batch of files.")
+            if transcriptionManager.isProcessingQueue {
+                Button(transcriptionManager.isStopping ? "Stopping…" : "Stop") {
+                    transcriptionManager.cancelProcessing()
+                }
+                .disabled(transcriptionManager.isStopping)
+            } else {
+                Button("Clear list") {
+                    if transcriptionManager.hasTemporaryResults {
+                        confirmClear = true
+                    } else {
+                        clearList()
+                    }
+                }
+                .help("Remove files from this list. Saved transcripts stay in History.")
+                if transcriptionManager.hasPendingItems {
+                    Button("Transcribe") {
+                        transcriptionManager.startProcessing(modelContext: modelContext, engine: engine)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(requiredSetup != nil || engine.recordingState != .idle ||
+                              transcriptionManager.isRetrying || languages.isPreparingOffline)
+                }
+            }
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 12)
+    }
+    #else
     private var topBar: some View {
         HStack(spacing: 10) {
             Text("\(transcriptionManager.queue.count) file\(transcriptionManager.queue.count == 1 ? "" : "s")")
@@ -276,6 +421,8 @@ struct AudioTranscribeView: View {
             selectedPromptId = enhancementService.selectedPromptId
         }
     }
+
+    #endif
 
     // MARK: - Drop Overlay
 

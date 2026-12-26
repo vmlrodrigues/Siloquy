@@ -144,6 +144,9 @@ final class NativeAppleStreamingProvider: StreamingTranscriptionProvider {
             try await session.analyzer.finalizeAndFinishThroughEndOfInput()
         } catch {
             logger.error("Finalize failed: \(error.localizedDescription, privacy: .public)")
+            #if SILOQUY_REDESIGN
+            throw error
+            #endif
         }
 
         // The results task ends when the analyzer closes the stream — but a finalize
@@ -151,12 +154,15 @@ final class NativeAppleStreamingProvider: StreamingTranscriptionProvider {
         // waiting unguarded loses the dictation and wedges the recorder. Cancel it if it
         // has not finished, and report whatever was finalised before the failure.
         let watchdog = Task {
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
             session.resultsTask?.cancel()
         }
         await session.resultsTask?.value
         watchdog.cancel()
 
+        #if SILOQUY_REDESIGN
+        if session.resultsTask?.isCancelled == true { throw StreamingTranscriptionError.timeout }
+        #endif
         eventsContinuation?.yield(.committed(text: finalizedText.trimmingCharacters(in: .whitespacesAndNewlines)))
         #else
         eventsContinuation?.yield(.committed(text: ""))

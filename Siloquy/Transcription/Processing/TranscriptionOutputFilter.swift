@@ -55,7 +55,11 @@ struct TranscriptionOutputFilter {
         #"\{.*?\}"#      // {}
     ]
 
-    static func filter(_ text: String) -> String {
+    static func filter(
+        _ text: String,
+        languageCode: String?,
+        fillerWords: [String] = FillerWordManager.shared.isEnabled ? FillerWordManager.shared.fillerWords : []
+    ) -> String {
         var filteredText = text
 
         // Remove <TAG>...</TAG> blocks
@@ -73,14 +77,19 @@ struct TranscriptionOutputFilter {
             }
         }
 
-        // Remove filler words (if enabled)
-        if FillerWordManager.shared.isEnabled {
-            for fillerWord in FillerWordManager.shared.fillerWords {
-                let pattern = "\\b\(NSRegularExpression.escapedPattern(for: fillerWord))\\b[,.]?"
-                if let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) {
-                    let range = NSRange(filteredText.startIndex..., in: filteredText)
-                    filteredText = regex.stringByReplacingMatches(in: filteredText, options: [], range: range, withTemplate: "")
-                }
+        #if SILOQUY_REDESIGN
+        // Use the language captured by the transcriber. The current preference
+        // may have changed while a file was processing. “Um” is a word in Portuguese.
+        let baseCode = languageCode?.prefix(while: { $0 != "-" && $0 != "_" }).lowercased()
+        let applicableFillers = baseCode == "en" ? fillerWords : []
+        #else
+        let applicableFillers = fillerWords
+        #endif
+        for fillerWord in applicableFillers {
+            let pattern = "\\b\(NSRegularExpression.escapedPattern(for: fillerWord))\\b[,.]?"
+            if let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) {
+                let range = NSRange(filteredText.startIndex..., in: filteredText)
+                filteredText = regex.stringByReplacingMatches(in: filteredText, options: [], range: range, withTemplate: "")
             }
         }
 

@@ -3,15 +3,17 @@ import Foundation
 
 @MainActor
 class WhisperPrompt: ObservableObject {
+    #if !SILOQUY_REDESIGN
     @Published var transcriptionPrompt: String = UserDefaults.standard.string(forKey: "TranscriptionPrompt") ?? ""
     
     private let customPromptsKey = "CustomLanguagePrompts"
     
     // Store user-customized prompts
     private var customPrompts: [String: String] = [:]
+    #endif
     
     // Language-specific base prompts
-    private let languagePrompts: [String: String] = [
+    nonisolated private static let languagePrompts: [String: String] = [
         // English
         "en": "Hello, how are you doing? Nice to meet you.",
         
@@ -52,6 +54,18 @@ class WhisperPrompt: ObservableObject {
         "default": ""
     ]
     
+    nonisolated static func builtInPrompt(for language: String?) -> String {
+        languagePrompts[language ?? "default"] ?? languagePrompts["default"] ?? ""
+    }
+
+    #if SILOQUY_REDESIGN
+    // Resolve the request's language when transcribing. Never load or overwrite
+    // a previous version's hidden prompt, including on language changes.
+    @Published private(set) var transcriptionPrompt = WhisperPrompt.builtInPrompt(for: SpeechRequest.selectedLanguage)
+    func updateTranscriptionPrompt() {
+        transcriptionPrompt = Self.builtInPrompt(for: SpeechRequest.selectedLanguage)
+    }
+    #else
     init() {
         loadCustomPrompts()
         updateTranscriptionPrompt()
@@ -107,7 +121,7 @@ class WhisperPrompt: ObservableObject {
         }
         
         // Otherwise return the default prompt, with safe fallback
-        return languagePrompts[language] ?? languagePrompts["default"] ?? ""
+        return Self.builtInPrompt(for: language)
     }
     
     func setCustomPrompt(_ prompt: String, for language: String) {
@@ -118,4 +132,5 @@ class WhisperPrompt: ObservableObject {
         // Force update the UI
         objectWillChange.send()
     }
+    #endif
 }

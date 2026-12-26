@@ -56,6 +56,17 @@ final class StreamingTranscriptionSession: TranscriptionSession {
     private var startupTaskID: UUID?
     private let logger = Logger(subsystem: "com.victorrodrigues.siloquy", category: "StreamingTranscriptionSession")
 
+    #if SILOQUY_REDESIGN
+    // #110. The recorder cancels the session independently of the task
+    // awaiting its result. A provider failure can also close the stream.
+    private var isCancelled = false
+
+    private func checkCancellation() throws {
+        if Task.isCancelled && !isCancelled { cancel() }
+        if isCancelled { throw CancellationError() }
+    }
+    #endif
+
     init(streamingService: StreamingTranscriptionService, fallbackService: TranscriptionService) {
         self.streamingService = streamingService
         self.fallbackService = fallbackService
@@ -106,6 +117,9 @@ final class StreamingTranscriptionSession: TranscriptionSession {
     }
 
     func transcribe(audioURL: URL) async throws -> TranscriptionResult {
+        #if SILOQUY_REDESIGN
+        try checkCancellation()
+        #endif
         guard let model = model else {
             throw VoiceInkEngineError.transcriptionFailed
         }
@@ -115,9 +129,15 @@ final class StreamingTranscriptionSession: TranscriptionSession {
                 let start = Date()
                 logger.notice("Streaming stop/transcribe started model=\(model.displayName, privacy: .public)")
                 let text = try await streamingService.stopAndGetFinalText()
+                #if SILOQUY_REDESIGN
+                try checkCancellation()
+                #endif
                 logger.notice("Streaming transcript received elapsed=\(Date().timeIntervalSince(start), format: .fixed(precision: 3), privacy: .public)s chars=\(text.count, privacy: .public)")
                 return TranscriptionResult(text: text, languageCode: streamingService.capturedLanguageCode)
             } catch {
+                #if SILOQUY_REDESIGN
+                try checkCancellation()
+                #endif
                 logger.error("❌ Streaming failed, falling back to batch: \(error.localizedDescription, privacy: .public)")
                 streamingService.cancel()
             }
@@ -133,6 +153,10 @@ final class StreamingTranscriptionSession: TranscriptionSession {
     }
 
     func cancel() {
+        #if SILOQUY_REDESIGN
+        guard !isCancelled else { return }
+        isCancelled = true
+        #endif
         startupTask?.cancel()
         startupTask = nil
         startupTaskID = nil

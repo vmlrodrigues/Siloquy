@@ -47,7 +47,6 @@ enum SessionMetricRecorder {
             transcriptionModelName: transcription.transcriptionModelName ?? model?.displayName,
             transcriptionDuration: transcriptionDuration,
             speedFactor: speedFactor,
-            powerModeName: transcription.powerModeName,
             aiEnhancementModelName: transcription.aiEnhancementModelName,
             enhancementDuration: enhancementDuration
         )

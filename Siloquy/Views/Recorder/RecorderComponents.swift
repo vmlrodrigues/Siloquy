@@ -1,27 +1,11 @@
 import SwiftUI
 
-// MARK: - Shared Popover State
-
-enum ActivePopoverState {
-    case none
-    case enhancement
-    case power
-}
-
 // MARK: - Icon Toggle Button
 
 struct RecorderToggleButton: View {
     let isEnabled: Bool
     let icon: String
-    let disabled: Bool
     let action: () -> Void
-
-    init(isEnabled: Bool, icon: String, disabled: Bool = false, action: @escaping () -> Void) {
-        self.isEnabled = isEnabled
-        self.icon = icon
-        self.disabled = disabled
-        self.action = action
-    }
 
     private var isEmoji: Bool {
         !icon.contains(".") && !icon.contains("-") && icon.unicodeScalars.contains { !$0.isASCII }
@@ -42,10 +26,9 @@ struct RecorderToggleButton: View {
             // this: an emoji icon (a translation flag) ignores it and would stay full-colour,
             // falsely signalling that translation is active (#32).
             .grayscale(isEnabled ? 0 : 1)
-            .opacity(disabled ? 0.3 : (isEnabled ? 1.0 : 0.4))
+            .opacity(isEnabled ? 1.0 : 0.4)
         }
         .buttonStyle(PlainButtonStyle())
-        .disabled(disabled)
     }
 }
 
@@ -148,34 +131,49 @@ struct ProgressAnimation: View {
 
 // MARK: - Enhancement Prompt Button
 
+extension AIEnhancementService {
+    var recorderPrompt: CustomPrompt? {
+        #if SILOQUY_REDESIGN
+        livePrompt
+        #else
+        activePrompt
+        #endif
+    }
+}
+
 struct RecorderPromptButton: View {
     @EnvironmentObject private var enhancementService: AIEnhancementService
-    @Binding var activePopover: ActivePopoverState
     let buttonSize: CGFloat
-    let padding: EdgeInsets
+    let state: RecordingState
 
+    @State private var showsPrompts = false
     @State private var isHoveringButton: Bool = false
     @State private var isHoveringPopover: Bool = false
     @State private var dismissWorkItem: DispatchWorkItem?
 
-    init(activePopover: Binding<ActivePopoverState>, buttonSize: CGFloat = 28, padding: EdgeInsets = EdgeInsets(top: 0, leading: 7, bottom: 0, trailing: 0)) {
-        self._activePopover = activePopover
-        self.buttonSize = buttonSize
-        self.padding = padding
-    }
-
     var body: some View {
         RecorderToggleButton(
             isEnabled: enhancementService.isEnhancementEnabled,
-            icon: enhancementService.activePrompt?.displayIcon ?? enhancementService.allPrompts.first(where: { $0.id == PredefinedPrompts.defaultPromptId })?.icon ?? "checkmark.seal.fill",
-            disabled: false
+            icon: enhancementService.recorderPrompt?.displayIcon ?? "checkmark.seal.fill"
         ) {
+            #if SILOQUY_REDESIGN
+            showsPrompts = true
+            #else
             if enhancementService.isEnhancementEnabled {
-                activePopover = activePopover == .enhancement ? .none : .enhancement
+                showsPrompts.toggle()
             } else {
                 enhancementService.isEnhancementEnabled = true
             }
+            #endif
         }
+        #if SILOQUY_REDESIGN
+        .disabled(state != .recording)
+        .accessibilityLabel("Output for this dictation")
+        .accessibilityValue(enhancementService.output(for: state)?.devActionTitle ?? "Original")
+        .onChange(of: state) { _, value in
+            if value != .recording { showsPrompts = false }
+        }
+        #endif
         .frame(width: buttonSize)
         // Overlay rather than an extra stack item: in English the badge is absent, and
         // the toolbar should not reflow depending on the language.
@@ -183,12 +181,11 @@ struct RecorderPromptButton: View {
             RecorderLanguageBadge(buttonSize: buttonSize)
                 .offset(x: buttonSize * 0.11, y: buttonSize * 0.07)
         }
-        .padding(padding)
         .onHover {
             isHoveringButton = $0
             syncPopoverVisibility()
         }
-        .popover(isPresented: .constant(activePopover == .enhancement), arrowEdge: .bottom) {
+        .popover(isPresented: $showsPrompts, arrowEdge: .bottom) {
             EnhancementPromptPopover()
                 .environmentObject(enhancementService)
                 .onHover {
@@ -199,75 +196,16 @@ struct RecorderPromptButton: View {
     }
 
     private func syncPopoverVisibility() {
+        dismissWorkItem?.cancel()
+        #if SILOQUY_REDESIGN
+        guard state == .recording else { return }
+        #endif
         if isHoveringButton || isHoveringPopover {
-            dismissWorkItem?.cancel()
             dismissWorkItem = nil
-            activePopover = .enhancement
+            showsPrompts = true
         } else {
-            dismissWorkItem?.cancel()
-            let work = DispatchWorkItem { [activePopoverBinding = $activePopover] in
-                if activePopoverBinding.wrappedValue == .enhancement {
-                    activePopoverBinding.wrappedValue = .none
-                }
-            }
-            dismissWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
-        }
-    }
-}
-
-// MARK: - Power Mode Button
-
-struct RecorderPowerModeButton: View {
-    @ObservedObject private var powerModeManager = PowerModeManager.shared
-    @Binding var activePopover: ActivePopoverState
-    let buttonSize: CGFloat
-    let padding: EdgeInsets
-
-    @State private var isHoveringButton: Bool = false
-    @State private var isHoveringPopover: Bool = false
-    @State private var dismissWorkItem: DispatchWorkItem?
-
-    init(activePopover: Binding<ActivePopoverState>, buttonSize: CGFloat = 28, padding: EdgeInsets = EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 7)) {
-        self._activePopover = activePopover
-        self.buttonSize = buttonSize
-        self.padding = padding
-    }
-
-    var body: some View {
-        RecorderToggleButton(
-            isEnabled: !powerModeManager.enabledConfigurations.isEmpty,
-            icon: powerModeManager.enabledConfigurations.isEmpty ? "✨" : (powerModeManager.currentActiveConfiguration?.emoji ?? "✨"),
-            disabled: powerModeManager.enabledConfigurations.isEmpty
-        ) {
-            activePopover = activePopover == .power ? .none : .power
-        }
-        .frame(width: buttonSize)
-        .padding(padding)
-        .onHover {
-            isHoveringButton = $0
-            syncPopoverVisibility()
-        }
-        .popover(isPresented: .constant(activePopover == .power), arrowEdge: .bottom) {
-            PowerModePopover()
-                .onHover {
-                    isHoveringPopover = $0
-                    syncPopoverVisibility()
-                }
-        }
-    }
-
-    private func syncPopoverVisibility() {
-        if isHoveringButton || isHoveringPopover {
-            dismissWorkItem?.cancel()
-            dismissWorkItem = nil
-            activePopover = .power
-        } else {
-            dismissWorkItem?.cancel()
-            let work = DispatchWorkItem { [activePopoverBinding = $activePopover] in
-                if activePopoverBinding.wrappedValue == .power {
-                    activePopoverBinding.wrappedValue = .none
-                }
+            let work = DispatchWorkItem { [showsPrompts = $showsPrompts] in
+                showsPrompts.wrappedValue = false
             }
             dismissWorkItem = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)

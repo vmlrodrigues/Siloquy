@@ -4,8 +4,134 @@ import Testing
 @MainActor
 struct DictationLanguageTests {
     private func model(_ name: String) throws -> any TranscriptionModel {
-        try #require(TranscriptionModelRegistry.models.first { $0.name == name })
+        try #require(TranscriptionModelRegistry.appModels.first { $0.name == name })
     }
+
+    #if SILOQUY_REDESIGN
+    @Test(arguments: ["pt-PT", "pt-BR"])
+    func portugueseAlwaysUsesV3EvenWithLegacyAssignments(_ id: String) throws {
+        let language = try #require(DictationLanguage.named(id))
+        let apple = try model("apple-speech")
+        let v3 = try model("parakeet-tdt-0.6b-v3")
+        let whisper = try model("ggml-large-v3")
+        #expect(language.languageCode(for: v3) == "pt")
+        #expect(language.preferredModelNames == [v3.name])
+        #expect(!language.allows(apple))
+        #expect(!language.allows(whisper))
+        #expect(language.allows(v3))
+        for saved in [nil, apple.name, whisper.name, v3.name] {
+            for ready in [Set([apple.name, whisper.name]), Set([v3.name])] {
+                #expect(language.resolveModel(
+                    from: [apple, whisper, v3], selectedName: saved, readyModelNames: ready,
+                    context: .existingLanguage(currentModelName: apple.name)
+                )?.name == v3.name)
+            }
+        }
+        #expect(language.resolveModel(
+            from: [apple, whisper], selectedName: apple.name, readyModelNames: [apple.name]
+        ) == nil)
+        #expect(language.resolveModel(
+            from: [apple, whisper, v3], selectedName: nil, readyModelNames: []
+        )?.name == v3.name)
+    }
+
+    @Test func portugueseKeepsRegionalWritingPrompts() throws {
+        let pt = try #require(DictationLanguage.named("pt-PT"))
+        let br = try #require(DictationLanguage.named("pt-BR"))
+        #expect(pt.cleanUpPrompt == LocalizedEnhancementPrompts.portuguesePT)
+        #expect(br.cleanUpPrompt == LocalizedEnhancementPrompts.portugueseBR)
+        #expect(pt.translationPhrase != br.translationPhrase)
+    }
+
+    @Test func everyDevLanguageUsesOneLocalModelDespiteSavedOrDownloadedAlternatives() throws {
+        let catalogue = TranscriptionModelRegistry.appModels
+        #expect(catalogue.allSatisfy { SetupProgress.permitsPractice($0.provider) })
+        for language in DictationLanguage.available {
+            let expected = try #require(language.preferredModelNames.first)
+            let alternative = try #require(catalogue.first { $0.name != expected && language.isSupported(by: $0) })
+            let choices = language.allowedModels(from: catalogue)
+            #expect(choices.map(\.name) == [expected])
+            let selected = try #require(language.resolveModel(
+                from: catalogue, selectedName: alternative.name,
+                readyModelNames: [alternative.name],
+                context: .existingLanguage(currentModelName: alternative.name)
+            ))
+            #expect(selected.name == expected)
+            #expect(SetupProgress.permitsPractice(selected.provider))
+        }
+    }
+
+    @Test func englishRequiresV2EvenWhenOnlyOtherModelsAreInstalled() throws {
+        let english = DictationLanguage.english
+        let v2 = try model("parakeet-tdt-0.6b-v2")
+        let apple = try model("apple-speech")
+        let v3 = try model("parakeet-tdt-0.6b-v3")
+        let candidates = [apple, v3]
+        #expect(english.requiredModelName == v2.name)
+        #expect(english.resolveModel(from: candidates, selectedName: apple.name, readyModelNames: [apple.name]) == nil)
+        #expect(english.resolveModel(
+            from: candidates + [v2], selectedName: apple.name, readyModelNames: [apple.name, v3.name]
+        )?.name == v2.name)
+    }
+
+    @Test(arguments: ["fr-FR", "de-DE", "es-ES", "it-IT"])
+    func appleLocaleSupportControlsTheV3FallbackIndependentlyOfDownloads(_ id: String) throws {
+        let language = try #require(DictationLanguage.named(id))
+        let apple = try model("apple-speech")
+        let v3 = try model("parakeet-tdt-0.6b-v3")
+        let whisper = try model("ggml-large-v3")
+        #expect(language.allowedModels(from: [v3, apple, whisper]).map(\.name) == [apple.name])
+        #expect(language.resolveModel(
+            from: [v3, apple, whisper], selectedName: v3.name, readyModelNames: [v3.name]
+        )?.name == apple.name)
+        #expect(language.resolveModel(
+            from: [whisper, v3], selectedName: apple.name, readyModelNames: [whisper.name]
+        )?.name == v3.name)
+        #expect(language.resolveModel(
+            from: [whisper], selectedName: whisper.name, readyModelNames: [whisper.name]
+        ) == nil)
+        #expect(DictationLanguageManager.languageForChange(
+            code: language.baseCode, model: v3, current: .english, enabled: [.english, language],
+            assignments: [id: v3.name], appleSupportedLocales: []
+        ) == language)
+        #expect(DictationLanguageManager.languageForChange(
+            code: language.baseCode, model: v3, current: .english, enabled: [.english, language],
+            assignments: [id: v3.name], appleSupportedLocales: [id]
+        ) == nil)
+    }
+
+    @Test func aCloudModelCannotImpersonateTheRequiredLocalModel() throws {
+        let language = try #require(DictationLanguage.named("sv-SE"))
+        let v3 = try model("parakeet-tdt-0.6b-v3")
+        let cloud = CustomCloudModel(name: v3.name, displayName: v3.displayName, description: "",
+                                     apiEndpoint: "https://example.invalid", modelName: v3.name,
+                                     supportedLanguages: v3.supportedLanguages)
+        #expect(language.isSupported(by: cloud))
+        #expect(language.resolveModel(from: [cloud], selectedName: v3.name, readyModelNames: [v3.name]) == nil)
+        #expect(language.resolveModel(
+            from: [cloud, v3], selectedName: v3.name, readyModelNames: [v3.name]
+        )?.provider == .fluidAudio)
+    }
+
+    @Test func sharedPortugueseModelKeepsTheSelectedRegionAndAcceptsRealChanges() throws {
+        let pt = try #require(DictationLanguage.named("pt-PT"))
+        let br = try #require(DictationLanguage.named("pt-BR"))
+        let v3 = try model("parakeet-tdt-0.6b-v3")
+        let apple = try model("apple-speech")
+        let enabled: [DictationLanguage] = [.english, pt, br]
+        let assignments = [pt.id: v3.name, br.id: v3.name]
+        #expect(DictationLanguageManager.languageForChange(
+            code: "pt", model: v3, current: br, enabled: enabled, assignments: assignments
+        ) == br)
+        #expect(DictationLanguageManager.languageForChange(
+            code: "pt-PT", model: apple, current: br, enabled: enabled, assignments: assignments
+        ) == nil)
+        #expect(DictationLanguageManager.languageForChange(
+            code: "pt", model: v3, current: .english, enabled: enabled,
+            assignments: [pt.id: apple.name, br.id: v3.name]
+        ) == br)
+    }
+    #endif
 
     @Test func swedishUsesTheModelsActualLanguageCoverage() throws {
         let swedish = try #require(DictationLanguage.named("sv-SE"))
@@ -31,6 +157,7 @@ struct DictationLanguageTests {
         #expect(afterDownload.contains(selected.name))
     }
 
+    #if !SILOQUY_REDESIGN
     @Test func explicitCompatibleChoiceIsPreservedEvenIfRemovedFromDisk() throws {
         let swedish = try #require(DictationLanguage.named("sv-SE"))
         let candidates = try [model("parakeet-tdt-0.6b-v3"), model("ggml-large-v3")]
@@ -38,6 +165,7 @@ struct DictationLanguageTests {
             from: candidates, selectedName: "ggml-large-v3", readyModelNames: ["parakeet-tdt-0.6b-v3"]
         )?.name == "ggml-large-v3")
     }
+    #endif
 
     @Test func incompatibleSavedModelCannotBecomeTheSwedishModel() throws {
         let swedish = try #require(DictationLanguage.named("sv-SE"))
@@ -59,7 +187,7 @@ struct DictationLanguageTests {
         )?.name == v2.name)
     }
 
-    @Test func russianRecommendsV3AndAcceptsAnExplicitMultilingualWhisperModel() throws {
+    @Test func russianRecommendsV3AndSupportsMultilingualWhisper() throws {
         let russian = try #require(DictationLanguage.named("ru-RU"))
         let v2 = try model("parakeet-tdt-0.6b-v2")
         let v3 = try model("parakeet-tdt-0.6b-v3")
@@ -73,9 +201,11 @@ struct DictationLanguageTests {
         #expect(russian.resolveModel(
             from: models, selectedName: nil, readyModelNames: [v2.name, whisper.name]
         )?.name == v3.name, "Recommend V3 even when it needs downloading")
+        #if !SILOQUY_REDESIGN
         #expect(russian.resolveModel(
             from: models, selectedName: whisper.name, readyModelNames: [v3.name]
         )?.name == whisper.name, "Preserve an explicit compatible choice")
+        #endif
     }
 
     @Test func russianAndUkrainianV3AvoidScriptFiltering() throws {
@@ -117,9 +247,11 @@ struct DictationLanguageTests {
         #expect(language.resolveModel(
             from: models, selectedName: nil, readyModelNames: [parakeet.name, alternative.name]
         )?.name == recommended.name)
+        #if !SILOQUY_REDESIGN
         #expect(language.resolveModel(
             from: models, selectedName: alternative.name, readyModelNames: [recommended.name]
         )?.name == alternative.name)
+        #endif
     }
 
     @Test(arguments: ["af-ZA", "uk-UA"])
@@ -180,6 +312,8 @@ struct DictationLanguageTests {
         let ids = DictationLanguage.available.map(\.translationPromptID)
         #expect(Set(ids).count == ids.count)
     }
+
+    #if !SILOQUY_REDESIGN
     @Test func legacyBackfillKeepsTheCurrentCompatibleModel() throws {
         let v2 = try model("parakeet-tdt-0.6b-v2")
         let whisper = try model("ggml-large-v3")
@@ -212,4 +346,5 @@ struct DictationLanguageTests {
             from: [v3, whisper], selectedName: nil, readyModelNames: [whisper.name]
         )?.name == v3.name, "New Swedish still recommends V3")
     }
+    #endif
 }

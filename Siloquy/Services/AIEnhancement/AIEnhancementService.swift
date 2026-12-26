@@ -4,21 +4,28 @@ import AppKit
 import os
 import LLMkit
 
-enum EnhancementPrompt {
-    case transcriptionEnhancement
-    case aiAssistant
+@MainActor
+protocol PromptLanguages: AnyObject {
+    var current: DictationLanguage { get }
+    var enabled: [DictationLanguage] { get }
 }
+
+extension DictationLanguageManager: PromptLanguages {}
 
 @MainActor
 class AIEnhancementService: ObservableObject {
     private let logger = Logger(subsystem: "com.victorrodrigues.siloquy", category: "AIEnhancementService")
+    private let defaults: UserDefaults
+    private let languages: any PromptLanguages
 
     @Published var isEnhancementEnabled: Bool {
         didSet {
-            UserDefaults.standard.set(isEnhancementEnabled, forKey: "isAIEnhancementEnabled")
+            #if !SILOQUY_REDESIGN
+            defaults.set(isEnhancementEnabled, forKey: "isAIEnhancementEnabled")
             if isEnhancementEnabled && selectedPromptId == nil {
                 selectedPromptId = customPrompts.first?.id
             }
+            #endif
             NotificationCenter.default.post(name: .AppSettingsDidChange, object: nil)
             NotificationCenter.default.post(name: .enhancementToggleChanged, object: nil)
         }
@@ -28,58 +35,160 @@ class AIEnhancementService: ObservableObject {
     /// opts in per dictation. Persisted so it survives launches.
     @Published var resetEnhancementPerDictation: Bool {
         didSet {
-            UserDefaults.standard.set(resetEnhancementPerDictation, forKey: "resetEnhancementPerDictation")
+            defaults.set(resetEnhancementPerDictation, forKey: "resetEnhancementPerDictation")
         }
     }
 
-    @Published var useClipboardContext: Bool {
-        didSet {
-            UserDefaults.standard.set(useClipboardContext, forKey: "useClipboardContext")
+    #if SILOQUY_REDESIGN
+    private nonisolated static let startsEnhancedKey = "startsEnhancedByDictationLanguage"
+    private let retiredShortcutSlots: Int
+
+    /// Preserve shortcut positions without loading saved instructions or
+    /// trigger words, or rewriting the previous version's prompts.
+    private struct LegacyPrompt: Decodable {
+        let id: UUID
+        let targetLanguage: String?
+    }
+
+    /// Older versions started enhanced only if the toggle was on *and* the
+    /// next dictation wasn't going to reset it. Keep both legacy keys intact.
+    nonisolated static func startsEnhanced(for language: DictationLanguage, defaults: UserDefaults = .standard) -> Bool {
+        if let value = defaults.dictionary(forKey: startsEnhancedKey)?[language.id] as? Bool { return value }
+        return defaults.bool(forKey: "isAIEnhancementEnabled") && !defaults.bool(forKey: "resetEnhancementPerDictation")
+    }
+
+    /// A removed destination is dormant. Keep the user's selection so adding
+    /// it back restores translation, but never silently replace it with Refine.
+    private func dormantTranslation(_ id: UUID?) -> Bool {
+        guard let id else { return false }
+        return DictationLanguage.available.contains {
+            $0.translationPromptID == id && $0 != languages.current && !languages.enabled.contains($0)
         }
     }
 
-    @Published var useScreenCaptureContext: Bool {
-        didSet {
-            UserDefaults.standard.set(useScreenCaptureContext, forKey: "useScreenCaptureContext")
-            NotificationCenter.default.post(name: .AppSettingsDidChange, object: nil)
+    func sourcesTranslating(to destination: DictationLanguage) -> [DictationLanguage] {
+        let map = defaults.dictionary(forKey: selectionByLanguageKey) as? [String: String] ?? [:]
+        return languages.enabled.filter {
+            $0 != destination && Self.startsEnhanced(for: $0, defaults: defaults)
+                && map[$0.id].flatMap(UUID.init(uuidString:)) == destination.translationPromptID
         }
     }
 
+    var startsEnhanced: Bool {
+        get { !dormantTranslation(selectedPromptId) && Self.startsEnhanced(for: languages.current, defaults: defaults) }
+        set {
+            var map = defaults.dictionary(forKey: Self.startsEnhancedKey) ?? [:]
+            map[languages.current.id] = newValue
+            defaults.set(map, forKey: Self.startsEnhancedKey)
+            DevUpgrade.rememberOutput(for: languages.current, prompt: selectedPromptId,
+                                      enabled: newValue, in: defaults)
+            // The live value may already match after a one-off shortcut.
+            objectWillChange.send()
+            applyPerDictationEnhancementDefault()
+        }
+    }
+
+    func output(for state: RecordingState) -> CustomPrompt? {
+        if state == .idle { return startsEnhanced ? activePrompt : nil }
+        return isEnhancementEnabled ? livePrompt : nil
+    }
+
+    /// A nil output means Raw. Keep the last action available on Left Option.
+    func selectOutput(_ prompt: CustomPrompt?, for state: RecordingState) {
+        if let prompt, !isAvailable(prompt) { return }
+        switch state {
+        case .idle:
+            if let prompt { setActivePrompt(prompt) }
+            startsEnhanced = prompt != nil
+        case .recording:
+            if let prompt { chooseLivePrompt(prompt) }
+            else { isEnhancementEnabled = false }
+        case .starting, .transcribing, .enhancing, .busy:
+            break
+        }
+    }
+
+    /// The recorder can override Home for this recording only. Resolve the ID
+    /// against the actions for the current language.
+    @Published private(set) var livePromptID: UUID?
+
+    var livePrompt: CustomPrompt? {
+        guard let livePromptID else { return activePrompt }
+        return promptSlots.first { $0?.id == livePromptID } ?? activePrompt
+    }
+
+    func chooseLivePrompt(_ prompt: CustomPrompt) {
+        guard isAvailable(prompt) else { return }
+        livePromptID = prompt.id
+        isEnhancementEnabled = true
+    }
+
+    private func isAvailable(_ prompt: CustomPrompt) -> Bool {
+        PredefinedPrompts.isBuiltIn(prompt) && promptSlots.contains { $0?.id == prompt.id }
+    }
+
+    /// A recorded language may have since been removed from the recorder.
+    /// Even with just English enabled, a Swedish entry can be translated to it.
+    func historyPrompts(for source: DictationLanguage) -> [CustomPrompt] {
+        let destinations = languages.enabled.filter { $0.id != source.id }
+        return [PredefinedPrompts.refinePrompt()]
+            + destinations.map { CustomPrompt.translation(to: $0) }
+    }
+    #endif
+
+    // Leave the original key untouched for people who go back to an older build.
+    private static let promptsKey = "customPromptsV2"
+
+    #if SILOQUY_REDESIGN
+    @Published private(set) var selectedPromptId: UUID? {
+        didSet { saveSelection() }
+    }
+    #else
     @Published var customPrompts: [CustomPrompt] {
         didSet {
             // The strip is derived from this. Without the rebuild, adding, editing or
             // deleting a prompt changed storage but not the tiles, their ⌘ keys, or the
             // text actually sent to the model.
             refreshPromptSlots()
-            if let encoded = try? JSONEncoder().encode(customPrompts) {
-                UserDefaults.standard.set(encoded, forKey: "customPrompts")
-            }
+            savePrompts()
+        }
+    }
+    private func savePrompts() {
+        if let encoded = try? JSONEncoder().encode(customPrompts) {
+            defaults.set(encoded, forKey: Self.promptsKey)
         }
     }
 
     @Published var selectedPromptId: UUID? {
-        didSet {
-            UserDefaults.standard.set(selectedPromptId?.uuidString, forKey: "selectedPromptId")
-            rememberSelectionForCurrentLanguage()
-            NotificationCenter.default.post(name: .AppSettingsDidChange, object: nil)
-            NotificationCenter.default.post(name: .promptSelectionChanged, object: nil)
-        }
+        didSet { saveSelection() }
+    }
+    #endif
+
+    private func saveSelection() {
+        defaults.set(selectedPromptId?.uuidString, forKey: "selectedPromptId")
+        rememberSelectionForCurrentLanguage()
+        NotificationCenter.default.post(name: .AppSettingsDidChange, object: nil)
+        NotificationCenter.default.post(name: .promptSelectionChanged, object: nil)
     }
 
     @Published var englishVariant: EnglishVariant {
         didSet {
-            UserDefaults.standard.set(englishVariant.rawValue, forKey: "englishVariant")
+            defaults.set(englishVariant.rawValue, forKey: "englishVariant")
         }
     }
 
     /// Block observers are keyed by token; `removeObserver(self)` in deinit does not
     /// reach them.
     private var languageObservers: [NSObjectProtocol] = []
-    @Published var lastSystemMessageSent: String?
-    @Published var lastUserMessageSent: String?
 
     var activePrompt: CustomPrompt? {
         guard let selectedPromptId else { return nil }
+        #if SILOQUY_REDESIGN
+        // A deliberate toggle may still use Refine while the default is Raw.
+        if dormantTranslation(selectedPromptId) {
+            return promptSlots.first { $0?.id == PredefinedPrompts.defaultPromptId } ?? nil
+        }
+        #endif
         return promptSlots.first { $0?.id == selectedPromptId } ?? nil
     }
 
@@ -106,15 +215,26 @@ class AIEnhancementService: ObservableObject {
     /// the prompts or the language change, both of which are explicit events.
     @Published private(set) var promptSlots: [CustomPrompt?] = []
 
-    private func buildPromptSlots() -> [CustomPrompt?] {
-        let language = DictationLanguageManager.shared.current
-        let languages = DictationLanguageManager.shared.enabled
+    #if SILOQUY_REDESIGN
+    /// Settings keeps every action editable, even when its language isn't active.
+    @Published private(set) var devShortcutPrompts: [CustomPrompt] = []
+    #endif
 
-        // Deterministic order, so ⌘1 is always the clean-up prompt. Dragging used to
-        // decide this, which meant the one guarantee the language switch was built to
-        // make — that ⌘1 means "clean this up properly" whatever you are speaking —
-        // could be undone by a stray drag.
-        //
+    private func buildPromptSlots() -> [CustomPrompt?] {
+        #if SILOQUY_REDESIGN
+        // Leave gaps so the old ⌘-number shortcuts never change destinations.
+        // A new profile starts with just Refine and the enabled languages.
+        var slots: [CustomPrompt?] = [PredefinedPrompts.refinePrompt()]
+        slots += Array(repeating: nil, count: retiredShortcutSlots)
+        if languages.enabled.count > 1 {
+            slots += languages.enabled.map { CustomPrompt.translation(to: $0) }
+        }
+        return slots
+        #else
+        let language = languages.current
+        let languages = self.languages.enabled
+
+        // The default writing action always occupies ⌘1, whatever the language.
         // Translation tiles are generated from the dictation languages, so a stored one
         // never belongs on the strip.
         let authoredAll = customPrompts.filter { $0.targetLanguage == nil }
@@ -128,7 +248,6 @@ class AIEnhancementService: ObservableObject {
             + offered.filter { $0?.id == PredefinedPrompts.assistantPromptId }
             + offered.filter { $0 == nil || ($0?.id != PredefinedPrompts.defaultPromptId && $0?.id != PredefinedPrompts.assistantPromptId) }
         )
-
         // With one language there is nowhere to translate to.
         guard languages.count > 1 else { return authored }
 
@@ -136,12 +255,19 @@ class AIEnhancementService: ObservableObject {
             destination == language ? nil : CustomPrompt.translation(to: destination)
         }
         return authored + translations
+        #endif
     }
 
-    /// Recompute the strip. Called when the prompts change and when the language does.
-    /// Drop a selection that no longer resolves, falling back to the clean-up prompt.
+    /// Drop a selection that no longer resolves, falling back to the default prompt.
     func validateSelection() {
+        #if SILOQUY_REDESIGN
+        if let livePromptID, !promptSlots.contains(where: { $0?.id == livePromptID }) {
+            self.livePromptID = nil
+        }
+        if dormantTranslation(selectedPromptId) { return }
+        #else
         guard isEnhancementEnabled else { return }
+        #endif
         if selectedPromptId == nil || !allPrompts.contains(where: { $0.id == selectedPromptId }) {
             selectedPromptId = allPrompts.first(where: { $0.id == PredefinedPrompts.defaultPromptId })?.id
                 ?? allPrompts.first?.id
@@ -149,19 +275,32 @@ class AIEnhancementService: ObservableObject {
     }
 
     func refreshPromptSlots() {
-        translationSlotStart = {
-            let languages = DictationLanguageManager.shared.enabled
-            guard languages.count > 1 else { return Int.max }
-            return max(0, buildPromptSlots().count - languages.count)
-        }()
+        #if SILOQUY_REDESIGN
+        let slots = buildPromptSlots()
+        let prompts = slots.compactMap { $0 }
+        if devShortcutPrompts != prompts { devShortcutPrompts = prompts }
+        let language = languages.current
+        let rebuilt = slots.map { prompt -> CustomPrompt? in
+            guard let prompt, prompt.targetLanguage != language.id else { return nil }
+            return prompt
+        }
+        #else
         let rebuilt = buildPromptSlots()
+        let count = languages.enabled.count
+        translationSlotStart = count > 1 ? max(0, rebuilt.count - count) : Int.max
+        #endif
         // Compared by value. An edited prompt keeps its id by definition, so an
         // id-only check would drop every edit — including the one this rebuild exists
         // to propagate.
-        guard rebuilt != promptSlots else { return }
-        promptSlots = rebuilt
+        if rebuilt != promptSlots { promptSlots = rebuilt }
+        #if SILOQUY_REDESIGN
+        if defaults === UserDefaults.standard {
+            ShortcutStore.configureDevPrompts(slots, languages: languages.enabled)
+        }
+        #endif
     }
 
+    #if !SILOQUY_REDESIGN
     /// Where the per-language translation slots begin. Anything before this index that
     /// is `nil` is a prompt scoped to another language; anything at or after it is the
     /// slot held by the language you are speaking.
@@ -172,25 +311,40 @@ class AIEnhancementService: ObservableObject {
     /// drawing an out-of-scope prompt's gap as a reserved tile, and going negative when
     /// the strip was shorter than the language count.
     @Published private(set) var translationSlotStart: Int = 0
+    #endif
 
     /// The prompts actually offered right now, in ⌘ order, with reserved gaps removed.
     var allPrompts: [CustomPrompt] {
         promptSlots.compactMap { $0 }
     }
 
-    /// Every prompt regardless of language, for places that configure rather than
-    /// dictate — Power Mode picks a prompt for an app, not for the language in use.
-    var everyPrompt: [CustomPrompt] {
-        customPrompts
-    }
-
     private let selectionByLanguageKey = "selectedPromptByDictationLanguage"
+
+    #if SILOQUY_REDESIGN
+    private func migratePromptSelections() {
+        let saved = defaults.dictionary(forKey: selectionByLanguageKey) as? [String: String] ?? [:]
+        var map = DevUpgrade.previousSelections(saved, current: languages.current.id, selected: selectedPromptId)
+        var starts = defaults.dictionary(forKey: Self.startsEnhancedKey) ?? [:]
+        for (language, savedID) in map {
+            let id = UUID(uuidString: savedID)
+            if let id, PredefinedPrompts.isBuiltIn(id) { continue }
+            // Assistant and the former local model already migrated to Refine.
+            // Never silently run a different instruction for a custom default.
+            if id.map(PredefinedPrompts.isRetired) != true {
+                starts[language] = false
+            }
+            map[language] = PredefinedPrompts.defaultPromptId.uuidString
+        }
+        defaults.set(starts, forKey: Self.startsEnhancedKey)
+        defaults.set(map, forKey: selectionByLanguageKey)
+    }
+    #endif
 
     private func rememberSelectionForCurrentLanguage() {
         guard let selectedPromptId else { return }
-        var map = UserDefaults.standard.dictionary(forKey: selectionByLanguageKey) as? [String: String] ?? [:]
-        map[DictationLanguageManager.shared.current.id] = selectedPromptId.uuidString
-        UserDefaults.standard.set(map, forKey: selectionByLanguageKey)
+        var map = defaults.dictionary(forKey: selectionByLanguageKey) as? [String: String] ?? [:]
+        map[languages.current.id] = selectedPromptId.uuidString
+        defaults.set(map, forKey: selectionByLanguageKey)
     }
 
     /// Put the selection back where this language left it.
@@ -199,9 +353,20 @@ class AIEnhancementService: ObservableObject {
     /// English returns you to the English prompt you were using rather than resetting.
     /// Falls back to the default when the remembered prompt no longer applies.
     func restoreSelectionForCurrentLanguage() {
-        let language = DictationLanguageManager.shared.current
-        let map = UserDefaults.standard.dictionary(forKey: selectionByLanguageKey) as? [String: String] ?? [:]
+        let language = languages.current
+        let map = defaults.dictionary(forKey: selectionByLanguageKey) as? [String: String] ?? [:]
 
+        #if SILOQUY_REDESIGN
+        // A new language must never inherit another language's translation.
+        let remembered = map[language.id].flatMap(UUID.init(uuidString:))
+        let resolved = remembered.flatMap { id in
+            dormantTranslation(id) || allPrompts.contains(where: { $0.id == id }) ? id : nil
+        } ?? PredefinedPrompts.defaultPromptId
+        if selectedPromptId != resolved || remembered != resolved { selectedPromptId = resolved }
+        // Even an identical action can start in a different mode in this language.
+        livePromptID = nil
+        isEnhancementEnabled = startsEnhanced
+        #else
         if let remembered = map[language.id].flatMap(UUID.init(uuidString:)),
            allPrompts.contains(where: { $0.id == remembered }) {
             if selectedPromptId != remembered { selectedPromptId = remembered }
@@ -215,45 +380,57 @@ class AIEnhancementService: ObservableObject {
 
         selectedPromptId = allPrompts.first(where: { $0.id == PredefinedPrompts.defaultPromptId })?.id
             ?? allPrompts.first?.id
+        #endif
     }
 
     private let aiService: AIService
-    private let screenCaptureService: ScreenCaptureService
     private let customVocabularyService: CustomVocabularyService
+    #if !SILOQUY_REDESIGN
     private var baseTimeout: TimeInterval {
         let stored = UserDefaults.standard.integer(forKey: "EnhancementTimeoutSeconds")
         return stored > 0 ? TimeInterval(stored) : 7
     }
     private let rateLimitInterval: TimeInterval = 1.0
     private var lastRequestTime: Date?
+    #endif
     private let modelContext: ModelContext
-    
-    @Published var lastCapturedClipboard: String?
 
-    init(aiService: AIService = AIService(), modelContext: ModelContext) {
+    init(aiService: AIService = AIService(), modelContext: ModelContext, defaults: UserDefaults = .standard,
+         languages: (any PromptLanguages)? = nil) {
         self.aiService = aiService
         self.modelContext = modelContext
-        self.screenCaptureService = ScreenCaptureService()
         self.customVocabularyService = CustomVocabularyService.shared
+        self.defaults = defaults
+        let languageSource = languages ?? DictationLanguageManager.shared
+        self.languages = languageSource
 
-        self.isEnhancementEnabled = UserDefaults.standard.bool(forKey: "isAIEnhancementEnabled")
-        self.resetEnhancementPerDictation = UserDefaults.standard.bool(forKey: "resetEnhancementPerDictation")
-        self.useClipboardContext = UserDefaults.standard.bool(forKey: "useClipboardContext")
-        self.useScreenCaptureContext = UserDefaults.standard.bool(forKey: "useScreenCaptureContext")
-        let savedVariant = UserDefaults.standard.string(forKey: "englishVariant") ?? ""
+        self.resetEnhancementPerDictation = defaults.bool(forKey: "resetEnhancementPerDictation")
+        #if SILOQUY_REDESIGN
+        self.isEnhancementEnabled = Self.startsEnhanced(for: languageSource.current, defaults: defaults)
+        #else
+        self.isEnhancementEnabled = defaults.bool(forKey: "isAIEnhancementEnabled")
+        #endif
+        let savedVariant = defaults.string(forKey: "englishVariant") ?? ""
         self.englishVariant = EnglishVariant(rawValue: savedVariant) ?? .american
-        if let savedPromptsData = UserDefaults.standard.data(forKey: "customPrompts"),
-           let decodedPrompts = try? JSONDecoder().decode([CustomPrompt].self, from: savedPromptsData) {
-            self.customPrompts = decodedPrompts
-        } else {
-            self.customPrompts = []
-        }
-
-        if let savedPromptId = UserDefaults.standard.string(forKey: "selectedPromptId") {
-            self.selectedPromptId = UUID(uuidString: savedPromptId)
-        }
-
-
+        let savedData = defaults.data(forKey: Self.promptsKey) ?? defaults.data(forKey: "customPrompts")
+        #if SILOQUY_REDESIGN
+        let saved = savedData.flatMap { try? JSONDecoder().decode([LegacyPrompt].self, from: $0) } ?? []
+        let customIDs = Set(saved.compactMap { prompt -> UUID? in
+            guard prompt.targetLanguage == nil, prompt.id != PredefinedPrompts.defaultPromptId,
+                  !PredefinedPrompts.isRetired(prompt.id) else { return nil }
+            return prompt.id
+        })
+        let reserveAssistant = defaults.bool(forKey: "reservedLegacyAssistantShortcut")
+            || saved.contains { $0.id == PredefinedPrompts.assistantPromptId }
+        self.retiredShortcutSlots = customIDs.count + (reserveAssistant ? 1 : 0)
+        #else
+        self.customPrompts = savedData.flatMap { try? JSONDecoder().decode([CustomPrompt].self, from: $0) } ?? []
+        #endif
+        // The global ID may belong to a different language or to 0.18.1.
+        // Initialise the wrapper without firing saveSelection(), which would
+        // overwrite the current language's choice before it can be restored.
+        self._selectedPromptId = Published(initialValue: defaults.string(forKey: "selectedPromptId")
+            .flatMap(UUID.init(uuidString:)))
 
         // Both signals matter now that the strip is stored: the active language decides
         // which slot is reserved, and the *set* of languages decides how many
@@ -265,24 +442,32 @@ class AIEnhancementService: ObservableObject {
                 object: nil,
                 queue: .main
             ) { [weak self] _ in
+                #if SILOQUY_REDESIGN
+                // The observer runs on the main queue. Finish the switch before
+                // a shortcut or a new recording can consume the previous action.
+                MainActor.assumeIsolated {
+                    self?.refreshPromptSlots()
+                    self?.restoreSelectionForCurrentLanguage()
+                }
+                #else
                 Task { @MainActor in
                     self?.refreshPromptSlots()
                     self?.restoreSelectionForCurrentLanguage()
                 }
+                #endif
             })
         }
 
+        #if !SILOQUY_REDESIGN
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleAPIKeyChange),
             name: .aiProviderKeyChanged,
             object: nil
         )
-
         initializePredefinedPrompts()
         removeRetiredPrompts()
         removeStoredTranslationPrompts()
-        seedContextDefaults()
         // Property observers do not fire for assignments made during init, so build the
         // strip explicitly — after the cleanups, so it is not built from prompts that
         // are about to be deleted.
@@ -290,14 +475,23 @@ class AIEnhancementService: ObservableObject {
         // Only now is there a strip to validate against. Doing this earlier compared the
         // saved selection to an empty list, so it was discarded on every launch.
         validateSelection()
+        #else
+        refreshPromptSlots()
+        migratePromptSelections()
+        restoreSelectionForCurrentLanguage()
+        #endif
     }
 
-    /// Force enhancement off at the start of a new dictation when the user opted into
-    /// "start each dictation with enhancement off". Called before Power Mode config and
-    /// trigger-word detection, so either can still enable it for the current dictation.
+    /// Restore the default before any changes made for this recording.
     func applyPerDictationEnhancementDefault() {
+        #if SILOQUY_REDESIGN
+        livePromptID = nil
+        if isEnhancementEnabled != startsEnhanced { isEnhancementEnabled = startsEnhanced }
+        validateSelection()
+        #else
         guard resetEnhancementPerDictation, isEnhancementEnabled else { return }
         isEnhancementEnabled = false
+        #endif
     }
 
     deinit {
@@ -305,6 +499,7 @@ class AIEnhancementService: ObservableObject {
         languageObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
+    #if !SILOQUY_REDESIGN
     @objc private func handleAPIKeyChange() {
         DispatchQueue.main.async {
             self.objectWillChange.send()
@@ -313,15 +508,32 @@ class AIEnhancementService: ObservableObject {
             }
         }
     }
+    #endif
 
     func getAIService() -> AIService? {
         return aiService
     }
 
     var isConfigured: Bool {
+        #if SILOQUY_REDESIGN
+        aiService.gemmaService.isModelDownloaded
+        #else
         aiService.isAPIKeyValid
+        #endif
     }
 
+    #if SILOQUY_REDESIGN
+    func warnIfEnhancementUnavailable(requested: Bool) {
+        guard !isConfigured, requested else { return }
+        NotificationManager.shared.showNotification(
+            title: "Kept your original wording. Download Gemma 4 E4B in Settings → Writing tools.",
+            type: .warning,
+            duration: 5
+        )
+    }
+    #endif
+
+    #if !SILOQUY_REDESIGN
     private func waitForRateLimit() async throws {
         if let lastRequest = lastRequestTime {
             let timeSinceLastRequest = Date().timeIntervalSince(lastRequest)
@@ -332,43 +544,24 @@ class AIEnhancementService: ObservableObject {
         lastRequestTime = Date()
     }
 
-    private func getSystemMessage(for mode: EnhancementPrompt, transcriptionLanguageCode: String?) async -> String {
-        let selectedTextContext: String
-        if AXIsProcessTrusted() {
-            if let selectedText = await SelectedTextService.fetchSelectedText(), !selectedText.isEmpty {
-                selectedTextContext = "\n\n<CURRENTLY_SELECTED_TEXT>\n\(selectedText)\n</CURRENTLY_SELECTED_TEXT>"
-            } else {
-                selectedTextContext = ""
-            }
-        } else {
-            selectedTextContext = ""
+    #endif
+
+    // The vocabulary and language are explicit preferences. Ambient text from
+    // other applications must never be part of a dictation request.
+    func getSystemMessage(transcriptionLanguageCode: String?, activePrompt: CustomPrompt?,
+                          sourceLanguage: DictationLanguage? = nil) -> String {
+        let dictationLanguage = sourceLanguage ?? languages.current
+        #if SILOQUY_REDESIGN
+        // A request may come from History or an in-flight retry. Resolve it
+        // from the built-in identity and never use a saved instruction string.
+        if let activePrompt, PredefinedPrompts.isBuiltIn(activePrompt),
+           let id = activePrompt.targetLanguage, let target = DictationLanguage.named(id) {
+            return TranslationPrompt.gemmaE4BText(from: dictationLanguage, to: target,
+                                                 transcriptionLanguageCode: transcriptionLanguageCode)
+                ?? TranslationPrompt.text(for: target.translationPhrase)
         }
-
-        // The prompt decides, falling back to the global switch when it has no opinion
-        // (#55). `activePrompt` is nil only when nothing is selected, which behaves as
-        // before.
-        let wantsClipboard = activePrompt?.wantsClipboardContext(globalDefault: useClipboardContext) ?? useClipboardContext
-        let wantsScreen = activePrompt?.wantsScreenContext(globalDefault: useScreenCaptureContext) ?? useScreenCaptureContext
-
-        let clipboardContext = if wantsClipboard,
-                              let clipboardText = lastCapturedClipboard,
-                              !clipboardText.isEmpty {
-            "\n\n<CLIPBOARD_CONTEXT>\n\(clipboardText)\n</CLIPBOARD_CONTEXT>"
-        } else {
-            ""
-        }
-
-        let screenCaptureContext = if wantsScreen,
-                                   let capturedText = screenCaptureService.lastCapturedText,
-                                   !capturedText.isEmpty {
-            "\n\n<CURRENT_WINDOW_CONTEXT>\n\(capturedText)\n</CURRENT_WINDOW_CONTEXT>"
-        } else {
-            ""
-        }
-
+        #endif
         let customVocabulary = customVocabularyService.getCustomVocabulary(from: modelContext)
-
-        let allContextSections = selectedTextContext + clipboardContext + screenCaptureContext
 
         let customVocabularySection = if !customVocabulary.isEmpty {
             """
@@ -388,16 +581,19 @@ class AIEnhancementService: ObservableObject {
         // is an instruction the model will try to honour on Portuguese text. Same
         // reasoning as the translation case below. In its place, name the language, so
         // the model does not quietly drift into English.
-        let dictationLanguage = DictationLanguageManager.shared.current
         let localizedPrompt = LocalizedEnhancementPrompts.systemPrompt(for: dictationLanguage)
+        #if SILOQUY_REDESIGN
+        let willUseLocalizedPrompt = localizedPrompt != nil
+        #else
         // Whether the localised prompt will actually be sent, not merely whether one
         // exists. The two were decided separately, so a non-English dictation with the
-        // Assistant or any custom prompt got an English prompt *and* no language
+        // custom prompt got an English prompt *and* no language
         // instruction — worse than either alone.
         let willUseLocalizedPrompt = localizedPrompt != nil
             && (activePrompt == nil
                 || activePrompt?.id == PredefinedPrompts.defaultPromptId
                 || activePrompt?.id == PredefinedPrompts.retiredLocalModelPromptId)
+        #endif
         let languageSection: String
         if dictationLanguage != .english {
             // A language whose own prompt is being sent needs no hint appended: it is
@@ -412,12 +608,16 @@ class AIEnhancementService: ObservableObject {
             } ?? ""
         }
 
-        let finalContextSection = allContextSections + customVocabularySection + languageSection
+        let finalContextSection = customVocabularySection + languageSection
 
+        #if SILOQUY_REDESIGN
+        let refine = localizedPrompt ?? PredefinedPrompts.localModelPromptText(forModelID: GemmaService.currentSelectedModelID)
+        return refine + finalContextSection
+        #else
         // A Translation prompt (#25) replaces enhancement with "translate to X". The
         // custom-vocabulary and English-variant appendix would fight the target language
         // (e.g. appending "use Australian English spelling" while translating to Portuguese),
-        // so translation gets only the selected-text/clipboard/window context, nothing else.
+        // so translation only receives the translation instructions.
         if let activePrompt, let targetLanguageID = activePrompt.targetLanguage {
             if aiService.selectedProvider == .gemmaLocal,
                GemmaService.currentSelectedModelID == "gemma4-e4b",
@@ -427,9 +627,9 @@ class AIEnhancementService: ObservableObject {
                    to: targetLanguage,
                    transcriptionLanguageCode: transcriptionLanguageCode
                ) {
-                return prompt + allContextSections
+                return prompt
             }
-            return activePrompt.promptText + allContextSections
+            return activePrompt.promptText
         }
 
         // For the Local (On-device) provider, the default prompt is baked in per
@@ -459,9 +659,8 @@ class AIEnhancementService: ObservableObject {
         if let activePrompt = activePrompt {
             if activePrompt.id == PredefinedPrompts.assistantPromptId {
                 return activePrompt.promptText + finalContextSection
-            } else {
-                return activePrompt.finalPromptText + finalContextSection
             }
+            return activePrompt.finalPromptText + finalContextSection
         } else {
             let defaultId = PredefinedPrompts.defaultPromptId
             // No force-unwrap: with the strip stored, every slot can legitimately be nil
@@ -472,9 +671,11 @@ class AIEnhancementService: ObservableObject {
             }
             return defaultPrompt.finalPromptText + finalContextSection
         }
+        #endif
     }
 
-    private func makeRequest(text: String, mode: EnhancementPrompt, transcriptionLanguageCode: String?) async throws -> String {
+    private func makeRequest(text: String, transcriptionLanguageCode: String?, prompt: CustomPrompt?,
+                             sourceLanguage: DictationLanguage? = nil) async throws -> String {
         guard isConfigured else {
             throw EnhancementError.notConfigured
         }
@@ -484,13 +685,12 @@ class AIEnhancementService: ObservableObject {
         }
 
         let formattedText = "\n<TRANSCRIPT>\n\(text)\n</TRANSCRIPT>"
-        let systemMessage = await getSystemMessage(for: mode, transcriptionLanguageCode: transcriptionLanguageCode)
+        let systemMessage = getSystemMessage(transcriptionLanguageCode: transcriptionLanguageCode,
+                                             activePrompt: prompt, sourceLanguage: sourceLanguage)
 
-        await MainActor.run {
-            self.lastSystemMessageSent = systemMessage
-            self.lastUserMessageSent = formattedText
-        }
-
+        #if SILOQUY_REDESIGN
+        return try await requestGemma(formattedText, systemMessage: systemMessage)
+        #else
         if aiService.selectedProvider == .ollama {
             do {
                 let result = try await aiService.enhanceWithOllama(
@@ -525,27 +725,8 @@ class AIEnhancementService: ObservableObject {
                 }
             }
         }
-
         if aiService.selectedProvider == .gemmaLocal {
-            do {
-                let result = try await aiService.enhanceWithGemma(
-                    text: formattedText,
-                    systemPrompt: systemMessage,
-                    timeout: baseTimeout
-                )
-                return AIEnhancementOutputFilter.filter(result)
-            } catch {
-                if let gemmaError = error as? GemmaError {
-                    switch gemmaError {
-                    case .timeout:
-                        throw EnhancementError.timeout
-                    default:
-                        throw EnhancementError.customError(gemmaError.errorDescription ?? "An unknown Gemma error occurred.")
-                    }
-                } else {
-                    throw EnhancementError.customError(error.localizedDescription)
-                }
-            }
+            return try await requestGemma(formattedText, systemMessage: systemMessage)
         }
 
         try await waitForRateLimit()
@@ -594,8 +775,34 @@ class AIEnhancementService: ObservableObject {
         } catch {
             throw EnhancementError.customError(error.localizedDescription)
         }
+        #endif
     }
 
+    private func requestGemma(_ formattedText: String, systemMessage: String) async throws -> String {
+        do {
+            #if SILOQUY_REDESIGN
+            let result = try await aiService.enhanceWithGemma(text: formattedText, systemPrompt: systemMessage)
+            #else
+            let result = try await aiService.enhanceWithGemma(
+                text: formattedText, systemPrompt: systemMessage, timeout: baseTimeout
+            )
+            #endif
+            return AIEnhancementOutputFilter.filter(result)
+        } catch {
+            if let gemmaError = error as? GemmaError {
+                switch gemmaError {
+                case .timeout:
+                    throw EnhancementError.timeout
+                default:
+                    throw EnhancementError.customError(gemmaError.errorDescription ?? "An unknown Gemma error occurred.")
+                }
+            } else {
+                throw EnhancementError.customError(error.localizedDescription)
+            }
+        }
+    }
+
+    #if !SILOQUY_REDESIGN
     private func mapLLMKitError(_ error: LLMKitError) -> EnhancementError {
         switch error {
         case .missingAPIKey:
@@ -621,8 +828,8 @@ class AIEnhancementService: ObservableObject {
 
     private func makeRequestWithRetry(
         text: String,
-        mode: EnhancementPrompt,
         transcriptionLanguageCode: String?,
+        prompt: CustomPrompt?,
         maxRetries: Int = 3,
         initialDelay: TimeInterval = 1.0
     ) async throws -> String {
@@ -631,7 +838,7 @@ class AIEnhancementService: ObservableObject {
 
         while retries < maxRetries {
             do {
-                return try await makeRequest(text: text, mode: mode, transcriptionLanguageCode: transcriptionLanguageCode)
+                return try await makeRequest(text: text, transcriptionLanguageCode: transcriptionLanguageCode, prompt: prompt)
             } catch let error as EnhancementError {
                 switch error {
                 case .networkError, .serverError, .rateLimitExceeded:
@@ -681,67 +888,40 @@ class AIEnhancementService: ObservableObject {
         throw EnhancementError.enhancementFailed
     }
 
-    func enhance(_ text: String, transcriptionLanguageCode: String? = nil) async throws -> (String, TimeInterval, String?) {
+    #endif
+
+    /// Snapshot the action for this request. Files and history must not mutate
+    /// the action or default used by the recorder, including across retries.
+    func enhance(
+        _ text: String, transcriptionLanguageCode: String? = nil, prompt: CustomPrompt? = nil,
+        sourceLanguage: DictationLanguage? = nil
+    ) async throws -> (String, TimeInterval, String?) {
         let startTime = Date()
-        let enhancementPrompt: EnhancementPrompt = .transcriptionEnhancement
-        let promptName = activePrompt?.title
-
-        do {
-            let result = try await makeRequestWithRetry(
-                text: text, mode: enhancementPrompt, transcriptionLanguageCode: transcriptionLanguageCode
-            )
-            let endTime = Date()
-            let duration = endTime.timeIntervalSince(startTime)
-            return (result, duration, promptName)
-        } catch {
-            throw error
+        #if SILOQUY_REDESIGN
+        let action = prompt ?? activePrompt
+        if let action, !PredefinedPrompts.isBuiltIn(action) {
+            throw EnhancementError.customError("This writing tool is no longer available.")
         }
-    }
-
-    func captureScreenContext() async {
-        // Only capture when context awareness is explicitly enabled. Without this guard
-        // the app hits ScreenCaptureKit on every recording (whenever Screen Recording is
-        // granted) even though the feature is off by default — which is what triggers
-        // macOS's periodic "bypass the window picker" consent dialog. The captured text
-        // is only ever *used* when the same decision says so (see makeRequest), so
-        // capturing while it's false was pure waste plus an unwanted system prompt.
-        //
-        // Read against the prompt armed *now*, because this runs when recording starts
-        // and the answer has to exist before the first word (#55). Arming Assistant
-        // mid-recording therefore finds no capture — the screen it would have wanted is
-        // the one you were looking at when you began speaking, not the one you end on.
-        // Nothing consumes the capture when enhancement is off, and it is not free: an
-        // OCR pass and, periodically, a system consent dialog. This guard mattered less
-        // when the global switch was the only way in; now that Assistant asks for screen
-        // context by default, arming it with enhancement off would otherwise pay for a
-        // capture nothing reads.
-        guard isEnhancementEnabled else { return }
-
-        let wantsScreen = activePrompt?.wantsScreenContext(globalDefault: useScreenCaptureContext)
-            ?? useScreenCaptureContext
-        guard wantsScreen else { return }
-        guard CGPreflightScreenCaptureAccess() else {
-            return
+        // Gemma already provides a length-aware time budget. Retrying a hung
+        // generation three times would leave the user waiting for minutes.
+        let result = try await makeRequest(text: text, transcriptionLanguageCode: transcriptionLanguageCode,
+                                           prompt: action, sourceLanguage: sourceLanguage)
+        guard !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw EnhancementError.enhancementFailed
         }
-
-        if let capturedText = await screenCaptureService.captureAndExtractText() {
-            await MainActor.run {
-                self.objectWillChange.send()
-            }
-        }
+        return (result, Date().timeIntervalSince(startTime), action?.devActionTitle ?? "Refine wording")
+        #else
+        let action = prompt ?? activePrompt
+        let result = try await makeRequestWithRetry(
+            text: text, transcriptionLanguageCode: transcriptionLanguageCode, prompt: action
+        )
+        return (result, Date().timeIntervalSince(startTime), action?.title)
+        #endif
     }
 
-    func captureClipboardContext() {
-        lastCapturedClipboard = NSPasteboard.general.string(forType: .string)
-    }
-    
-    func clearCapturedContexts() {
-        lastCapturedClipboard = nil
-        screenCaptureService.lastCapturedText = nil
-    }
-
-    func addPrompt(title: String, promptText: String, icon: PromptIcon = "doc.text.fill", description: String? = nil, triggerWords: [String] = [], useSystemInstructions: Bool = true, dictationLanguage: String? = nil, usesClipboardContext: Bool? = nil, usesScreenContext: Bool? = nil) {
-        let newPrompt = CustomPrompt(title: title, promptText: promptText, icon: icon, description: description, isPredefined: false, triggerWords: triggerWords, useSystemInstructions: useSystemInstructions, dictationLanguage: dictationLanguage, usesClipboardContext: usesClipboardContext, usesScreenContext: usesScreenContext)
+    #if !SILOQUY_REDESIGN
+    func addPrompt(title: String, promptText: String, icon: PromptIcon = "doc.text.fill", description: String? = nil, triggerWords: [String] = [], useSystemInstructions: Bool = true, dictationLanguage: String? = nil) {
+        let newPrompt = CustomPrompt(title: title, promptText: promptText, icon: icon, description: description, isPredefined: false, triggerWords: triggerWords, useSystemInstructions: useSystemInstructions, dictationLanguage: dictationLanguage)
         customPrompts.append(newPrompt)
         if customPrompts.count == 1 {
             selectedPromptId = newPrompt.id
@@ -763,10 +943,16 @@ class AIEnhancementService: ObservableObject {
         }
     }
 
+    #endif
+
     func setActivePrompt(_ prompt: CustomPrompt) {
+        #if SILOQUY_REDESIGN
+        guard isAvailable(prompt) else { return }
+        #endif
         selectedPromptId = prompt.id
     }
 
+    #if !SILOQUY_REDESIGN
     /// Remove the retired "Local Model Default" prompt from existing installs (#48).
     ///
     /// `initializePredefinedPrompts` only ever appends, so dropping a prompt from the
@@ -798,41 +984,6 @@ class AIEnhancementService: ObservableObject {
         logger.notice("Removed \(count, privacy: .public) stored translation prompt(s); translation tiles come from the dictation languages")
     }
 
-    /// Give existing installs the context defaults a fresh one would get (#55).
-    ///
-    /// Once only, and keyed on its own flag rather than on the values being nil: nil is
-    /// a real choice meaning "follow the global setting", so re-seeding on every launch
-    /// would make that choice impossible to keep.
-    private func seedContextDefaults() {
-        let key = "didSeedPromptContextDefaults"
-        guard !UserDefaults.standard.bool(forKey: key) else { return }
-        defer { UserDefaults.standard.set(true, forKey: key) }
-
-        guard let index = customPrompts.firstIndex(where: { $0.id == PredefinedPrompts.assistantPromptId }),
-              let template = PredefinedPrompts.createDefaultPrompts()
-                  .first(where: { $0.id == PredefinedPrompts.assistantPromptId }) else { return }
-
-        let existing = customPrompts[index]
-        guard existing.usesClipboardContext == nil, existing.usesScreenContext == nil else { return }
-
-        customPrompts[index] = CustomPrompt(
-            id: existing.id,
-            title: existing.title,
-            promptText: existing.promptText,
-            isActive: existing.isActive,
-            icon: existing.icon,
-            description: existing.description,
-            isPredefined: existing.isPredefined,
-            triggerWords: existing.triggerWords,
-            useSystemInstructions: existing.useSystemInstructions,
-            targetLanguage: existing.targetLanguage,
-            dictationLanguage: existing.dictationLanguage,
-            usesClipboardContext: template.usesClipboardContext,
-            usesScreenContext: template.usesScreenContext
-        )
-        logger.notice("Seeded Assistant with its own clipboard and screen context defaults")
-    }
-
     private func initializePredefinedPrompts() {
         let predefinedTemplates = PredefinedPrompts.createDefaultPrompts()
 
@@ -848,12 +999,7 @@ class AIEnhancementService: ObservableObject {
                     description: template.description,
                     isPredefined: true,
                     triggerWords: updatedPrompt.triggerWords,
-                    useSystemInstructions: template.useSystemInstructions,
-                    // Preserved rather than reset from the template: these are yours to
-                    // change once the prompt exists. `seedContextDefaults` sets the
-                    // starting values, once.
-                    usesClipboardContext: updatedPrompt.usesClipboardContext,
-                    usesScreenContext: updatedPrompt.usesScreenContext
+                    useSystemInstructions: template.useSystemInstructions
                 )
                 customPrompts[existingIndex] = updatedPrompt
             } else {
@@ -861,6 +1007,7 @@ class AIEnhancementService: ObservableObject {
             }
         }
     }
+    #endif
 }
 
 enum EnhancementError: Error {
@@ -878,7 +1025,11 @@ extension EnhancementError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notConfigured:
+            #if SILOQUY_REDESIGN
+            return "Download Gemma 4 E4B in Settings → Writing tools."
+            #else
             return "AI provider not configured. Please check your API key."
+            #endif
         case .invalidResponse:
             return "Invalid response from AI provider."
         case .enhancementFailed:
@@ -890,7 +1041,11 @@ extension EnhancementError: LocalizedError {
         case .rateLimitExceeded:
             return "Rate limit exceeded. Please try again later."
         case .timeout:
+            #if SILOQUY_REDESIGN
+            return "Gemma took too long. Try again or use a shorter passage."
+            #else
             return "Enhancement request timed out. Check your connection or increase the timeout duration."
+            #endif
         case .customError(let message):
             return message
         }

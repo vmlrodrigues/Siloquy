@@ -11,7 +11,9 @@ class AudioTranscriptionService: ObservableObject {
 
     private let modelContext: ModelContext
     private let enhancementService: AIEnhancementService?
+    #if !SILOQUY_REDESIGN
     private let promptDetectionService = PromptDetectionService()
+    #endif
     private let logger = Logger(subsystem: "com.victorrodrigues.siloquy", category: "AudioTranscriptionService")
     private let serviceRegistry: TranscriptionServiceRegistry
 
@@ -21,6 +23,12 @@ class AudioTranscriptionService: ObservableObject {
         case modelNotLoaded
         case invalidAudioFormat
     }
+
+    #if SILOQUY_REDESIGN
+    struct DiscardedRetry: LocalizedError {
+        var errorDescription: String? { "Immediate deletion is on. The retry was discarded." }
+    }
+    #endif
 
     init(modelContext: ModelContext, engine: VoiceInkEngine) {
         self.modelContext = modelContext
@@ -34,6 +42,169 @@ class AudioTranscriptionService: ObservableObject {
         self.serviceRegistry = serviceRegistry
     }
     
+    #if SILOQUY_REDESIGN
+    /// Retry Last must reproduce the recording, even after Home or History
+    /// changed. Older entries may lack the language or stable output ID.
+    struct RetryRequest {
+        let source: DictationLanguage
+        let action: CustomPrompt?
+        let needsConfirmation: Bool
+
+        init(original: Transcription, current: DictationLanguage, choices: [CustomPrompt],
+             fallback: CustomPrompt?) {
+            source = original.historyLanguage ?? current
+            let saved = original.recordedOutput
+            // Early beta builds prefixed some output IDs. Reuse the action
+            // but keep every word in the new transcription.
+            let identifier = saved.map { $0.hasPrefix("voice.") ? String($0.dropFirst("voice.".count)) : $0 }
+            let id = identifier.flatMap(UUID.init(uuidString:))
+            let available = choices.filter(PredefinedPrompts.isBuiltIn)
+            let known = available.first { $0.id == id }
+            let raw = saved == "raw"
+            // A recording made with a retired action needs a confirmed fallback.
+            action = raw ? nil : known ?? fallback.flatMap { candidate in
+                available.first { $0.id == candidate.id }
+            }
+            needsConfirmation = original.historyLanguage == nil || (!raw && known == nil)
+        }
+
+        enum Choice { case requested, raw, cancel }
+        enum Reason { case missingSettings, unavailable, failed }
+
+        func initialChoice(writingReady: Bool, ask: (Reason) -> Choice) -> Choice {
+            if action != nil && !writingReady { return ask(.unavailable) }
+            return needsConfirmation ? ask(.missingSettings) : .requested
+        }
+
+        @MainActor func confirm(_ reason: Reason, copy: Bool) -> Choice {
+            let alert = NSAlert()
+            let effect = copy ? "save a new transcript and copy it to your clipboard." : "save a new transcript in History."
+            switch reason {
+            case .missingSettings:
+                alert.messageText = "Retry in \(source.nativeName) with \(action?.devActionTitle ?? "Original")?"
+                alert.informativeText = "Some original settings are unavailable. This will " + effect
+                alert.addButton(withTitle: "Retry")
+            case .unavailable, .failed:
+                alert.messageText = reason == .unavailable ? "Gemma needs setup." : "Gemma couldn’t finish this retry."
+                alert.informativeText = "Use the original words in \(source.nativeName) without refinement or translation? This will " + effect
+                alert.addButton(withTitle: reason == .unavailable ? "Retry without writing tools" : "Save original")
+            }
+            alert.addButton(withTitle: "Cancel")
+            NSApp.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertFirstButtonReturn else { return .cancel }
+            return reason == .missingSettings ? .requested : .raw
+        }
+
+        @MainActor func applyOutput(to item: Transcription, text: String, languageCode: String?,
+                                    choice: Choice, using service: AIEnhancementService?,
+                                    onFailure: () -> Choice) async throws -> Bool {
+            guard choice != .cancel else { return false }
+            item.recordDictation(source: source, action: nil)
+            guard choice == .requested, let action else { return true }
+            guard let service else { return onFailure() == .raw }
+            do {
+                let (enhanced, time, prompt) = try await service.enhance(
+                    text, transcriptionLanguageCode: languageCode, prompt: action, sourceLanguage: source
+                )
+                guard !enhanced.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw EnhancementError.invalidResponse
+                }
+                item.recordOutput(action)
+                item.enhancedText = enhanced
+                item.enhancementDuration = time
+                item.aiEnhancementModelName = service.getAIService()?.currentModel
+                item.promptName = prompt
+                return true
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try Task.checkCancellation()
+                return onFailure() == .raw
+            }
+        }
+    }
+
+    func retry(_ original: Transcription, copy: Bool) async throws -> Transcription? {
+        let languages = DictationLanguageManager.shared
+        let cleanup = TranscriptionAutoCleanupService.shared
+        let files = AudioTranscriptionManager.shared
+        guard cleanup.canSelect(original),
+              let path = original.audioFileURL, let url = cleanup.playableRecording(path) else {
+            throw EnhancementError.customError("The recording is no longer available.")
+        }
+        guard DevRetentionPolicy.current != .history(minutes: 0) else { throw DiscardedRetry() }
+        try files.beginRetry()
+        isTranscribing = true
+        defer { files.endRetry(); isTranscribing = false }
+
+        let source = original.historyLanguage ?? languages.current
+        let languageID = original.dictationLanguageID
+        func stillAvailable() -> Bool {
+            cleanup.canSelect(original) && original.audioFileURL == path && cleanup.playableRecording(path) == url &&
+                original.dictationLanguageID == languageID && DevRetentionPolicy.current != .history(minutes: 0)
+        }
+        await languages.refreshSpeechModels(for: source)
+        guard stillAvailable() else { return nil }
+        let request = RetryRequest(
+            original: original, current: languages.current,
+            choices: enhancementService?.historyPrompts(for: source) ?? [],
+            fallback: source == languages.current ? enhancementService?.output(for: .idle) : nil
+        )
+        let state = languages.state(of: source)
+        guard state.isReady, let model = state.selected, let code = source.languageCode(for: model) else {
+            throw EnhancementError.customError("Set up \(source.nativeName) in Languages before retrying.")
+        }
+        let ready = enhancementService?.isConfigured == true &&
+            enhancementService?.getAIService()?.gemmaService.needsSetup != true
+        let choice = request.initialChoice(writingReady: ready) { reason in
+            request.confirm(reason, copy: copy)
+        }
+        guard choice != .cancel, stillAvailable() else { return nil }
+        let start = Date()
+        let result = try await SpeechRequest.$languageCode.withValue(code) {
+            try await serviceRegistry.transcribeWithLanguage(audioURL: url, model: model)
+        }
+        let elapsed = Date().timeIntervalSince(start)
+        var text = TranscriptionOutputFilter.filter(result.text, languageCode: result.languageCode)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if UserDefaults.standard.bool(forKey: "IsTextFormattingEnabled") {
+            text = WhisperTextFormatter.format(text)
+        }
+        text = WordReplacementService.shared.applyReplacements(to: text, using: modelContext)
+        let raw = TranscriptionOutputFilter.applyUserCleanupPreferences(text)
+        guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw EnhancementError.customError("No speech detected.")
+        }
+        let duration = CMTimeGetSeconds(try await AVURLAsset(url: url).load(.duration))
+        let transcription = Transcription(
+            text: raw, duration: duration, transcriptionModelName: model.displayName,
+            transcriptionDuration: elapsed, transcriptionStatus: .completed
+        )
+        guard stillAvailable(), try await request.applyOutput(
+            to: transcription, text: text, languageCode: result.languageCode,
+            choice: choice, using: enhancementService,
+            onFailure: { stillAvailable() ? request.confirm(.failed, copy: copy) : .cancel }
+        ) else { return nil }
+        // Never recreate an item the user deleted while recognition was running.
+        try Task.checkCancellation()
+        let policy = DevRetentionPolicy.current
+        guard policy != .history(minutes: 0) else { throw DiscardedRetry() }
+        guard stillAvailable() else {
+            throw EnhancementError.customError("The original recording changed or was removed.")
+        }
+        let destination = try cleanup.recordingURL(for: policy, isImport: true)
+        defer { cleanup.finishedRecording(at: destination) }
+        transcription.audioFileURL = destination.absoluteString
+        do {
+            try FileManager.default.copyItem(at: url, to: destination)
+            _ = try AudioTranscriptionManager.finishFile(transcription, policy: policy, in: modelContext)
+        } catch {
+            cleanup.discardRecording(at: destination)
+            throw error
+        }
+        return transcription
+    }
+    #else
     func retranscribeAudio(from url: URL, using model: any TranscriptionModel) async throws -> Transcription {
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw TranscriptionError.noAudioFile
@@ -47,13 +218,8 @@ class AudioTranscriptionService: ObservableObject {
             let transcriptionStart = Date()
             let result = try await serviceRegistry.transcribeWithLanguage(audioURL: url, model: model)
             let transcriptionDuration = Date().timeIntervalSince(transcriptionStart)
-            var text = TranscriptionOutputFilter.filter(result.text)
+            var text = TranscriptionOutputFilter.filter(result.text, languageCode: result.languageCode)
             text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-
-            let powerModeManager = PowerModeManager.shared
-            let activePowerModeConfig = powerModeManager.currentActiveConfiguration
-            let powerModeName = (activePowerModeConfig?.isEnabled == true) ? activePowerModeConfig?.name : nil
-            let powerModeEmoji = (activePowerModeConfig?.isEnabled == true) ? activePowerModeConfig?.emoji : nil
 
             if UserDefaults.standard.bool(forKey: "IsTextFormattingEnabled") {
                 text = WhisperTextFormatter.format(text)
@@ -109,11 +275,7 @@ class AudioTranscriptionService: ObservableObject {
                         aiEnhancementModelName: enhancementService.getAIService()?.currentModel,
                         promptName: promptName,
                         transcriptionDuration: transcriptionDuration,
-                        enhancementDuration: enhancementDuration,
-                        aiRequestSystemMessage: enhancementService.lastSystemMessageSent,
-                        aiRequestUserMessage: enhancementService.lastUserMessageSent,
-                        powerModeName: powerModeName,
-                        powerModeEmoji: powerModeEmoji
+                        enhancementDuration: enhancementDuration
                     )
                     modelContext.insert(newTranscription)
                     do {
@@ -142,9 +304,7 @@ class AudioTranscriptionService: ObservableObject {
                         audioFileURL: permanentURLString,
                         transcriptionModelName: model.displayName,
                         promptName: nil,
-                        transcriptionDuration: transcriptionDuration,
-                        powerModeName: powerModeName,
-                        powerModeEmoji: powerModeEmoji
+                        transcriptionDuration: transcriptionDuration
                     )
                     modelContext.insert(newTranscription)
                     do {
@@ -168,9 +328,7 @@ class AudioTranscriptionService: ObservableObject {
                     audioFileURL: permanentURLString,
                     transcriptionModelName: model.displayName,
                     promptName: nil,
-                    transcriptionDuration: transcriptionDuration,
-                    powerModeName: powerModeName,
-                    powerModeEmoji: powerModeEmoji
+                    transcriptionDuration: transcriptionDuration
                 )
                 modelContext.insert(newTranscription)
                 do {
@@ -193,4 +351,5 @@ class AudioTranscriptionService: ObservableObject {
             throw error
         }
     }
+    #endif
 }

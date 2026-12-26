@@ -1,6 +1,11 @@
 import SwiftUI
 import SwiftData
 
+#if SILOQUY_REDESIGN
+// A restored detached window must use the same safe selection and deletion
+// path as the workspace, even if a legacy command opens it directly.
+typealias TranscriptionHistoryView = InlineHistoryView
+#else
 struct TranscriptionHistoryView: View {
     @Environment(\.modelContext) private var modelContext
     @State private var searchText = ""
@@ -148,7 +153,7 @@ struct TranscriptionHistoryView: View {
         }
         .onChange(of: searchText) { _, _ in
             Task {
-                await resetPagination()
+                resetPagination()
                 await loadInitialContent()
             }
         }
@@ -156,7 +161,7 @@ struct TranscriptionHistoryView: View {
             guard isViewCurrentlyVisible else { return }
             if newId != oldId {
                 Task {
-                    await resetPagination()
+                    resetPagination()
                     await loadInitialContent()
                 }
             }
@@ -488,3 +493,4 @@ struct TranscriptionHistoryView: View {
         }
     }
 }
+#endif

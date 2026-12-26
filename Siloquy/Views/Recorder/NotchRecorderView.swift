@@ -6,8 +6,6 @@ struct NotchRecorderView<S: RecorderStateProvider & ObservableObject>: View {
     @EnvironmentObject var windowManager: NotchWindowManager
     @EnvironmentObject private var enhancementService: AIEnhancementService
     @AppStorage("showLiveTextPreview") private var showLiveTextPreview = false
-    @ObservedObject private var powerModeManager = PowerModeManager.shared
-    @State private var activePopover: ActivePopoverState = .none
 
     // MARK: - Display State
 
@@ -120,19 +118,14 @@ struct NotchRecorderView<S: RecorderStateProvider & ObservableObject>: View {
         ZStack {
             Color.clear
 
-            HStack(spacing: 10) {
-                RecorderPromptButton(activePopover: $activePopover, buttonSize: 20, padding: EdgeInsets())
-                RecorderPowerModeButton(activePopover: $activePopover, buttonSize: 20, padding: EdgeInsets())
-                Spacer(minLength: 0)
-            }
-            .padding(.leading, displayState == .liveText ? 18 : 14)
-            .frame(width: sideExpansion)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .opacity(displayState != .collapsed ? 1 : 0)
-            .animation(
-                displayState != .collapsed ? expandAnimation.delay(0.09) : collapseAnimation,
-                value: displayState
-            )
+            RecorderPromptButton(buttonSize: 20, state: stateProvider.recordingState)
+                .frame(width: sideExpansion)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .opacity(displayState != .collapsed ? 1 : 0)
+                .animation(
+                    displayState != .collapsed ? expandAnimation.delay(0.09) : collapseAnimation,
+                    value: displayState
+                )
 
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
@@ -140,7 +133,7 @@ struct NotchRecorderView<S: RecorderStateProvider & ObservableObject>: View {
                     currentState: stateProvider.recordingState,
                     audioMeter: recorder.audioMeter,
                     menuBarHeight: notchHeight,
-                    isTranslation: enhancementService.activePrompt?.isTranslation ?? false
+                    isTranslation: enhancementService.recorderPrompt?.isTranslation ?? false
                 )
             }
             .padding(.trailing, displayState == .liveText ? 18 : 14)

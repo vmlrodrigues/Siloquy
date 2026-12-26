@@ -11,13 +11,13 @@ private final class BackupOptions: NSObject {
     private let individualButton: NSButton
     private let categoryButtons: [BackupCategory: NSButton]
 
-    override init() {
+    init(categories: Set<BackupCategory>) {
         self.view = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 188))
         self.allButton = NSButton(radioButtonWithTitle: "All", target: nil, action: nil)
         self.individualButton = NSButton(radioButtonWithTitle: "Individual categories", target: nil, action: nil)
 
         var buttons: [BackupCategory: NSButton] = [:]
-        for category in BackupCategory.allCases {
+        for category in BackupCategory.allCases where categories.contains(category) {
             let button = NSButton(checkboxWithTitle: category.title, target: nil, action: nil)
             button.state = .on
             button.isEnabled = false
@@ -72,7 +72,7 @@ private final class BackupOptions: NSObject {
 
     var selectedCategories: Set<BackupCategory> {
         if allButton.state == .on {
-            return Set(BackupCategory.allCases)
+            return Set(categoryButtons.keys)
         }
 
         return Set(categoryButtons.compactMap { category, button in
@@ -123,20 +123,24 @@ class ImportExportService {
 
     @MainActor
     func exportSettings(enhancementService: AIEnhancementService, recordingShortcutManager: RecordingShortcutManager, menuBarManager: MenuBarManager, mediaController: MediaController, playbackController: PlaybackController, soundManager: SoundManager, recorderUIManager: RecorderUIManager, modelContext: ModelContext) {
-        let powerModeManager = PowerModeManager.shared
-        let emojiManager = EmojiManager.shared
-
+        #if SILOQUY_REDESIGN
+        // A failed fetch must not look like an empty dictionary in a backup.
+        let exportedDictionaryItems: [WordBackup]?
+        let exportedWordReplacements: [String: String]?
+        do {
+            let words = try modelContext.fetch(FetchDescriptor<VocabularyWord>())
+            let replacements = try modelContext.fetch(FetchDescriptor<WordReplacement>())
+            exportedDictionaryItems = words.isEmpty ? nil : words.map { WordBackup(word: $0.word) }
+            exportedWordReplacements = replacements.isEmpty ? nil : Dictionary(
+                replacements.map { ($0.originalText, $0.replacementText) }, uniquingKeysWith: { _, last in last }
+            )
+        } catch {
+            showAlert(title: "Export Error", message: "Couldn’t read the dictionary. No backup was written. \(error.localizedDescription)")
+            return
+        }
+        #else
         let exportablePrompts = enhancementService.customPrompts.filter { !$0.isPredefined }
-
-        let powerConfigs = powerModeManager.configurations
-        let powerModeShortcuts = Dictionary(uniqueKeysWithValues: powerConfigs.compactMap { config -> (String, ShortcutBackup)? in
-            guard let shortcut = ShortcutStore.shortcut(for: .powerMode(config.id)) else { return nil }
-            return (config.id.uuidString, ShortcutBackup(shortcut))
-        })
-
-        // Export custom models
         let customModels = CustomCloudModelManager.shared.customModels.map { CustomModelBackup(model: $0) }
-
         // Fetch vocabulary words from SwiftData
         var exportedDictionaryItems: [WordBackup]? = nil
         let vocabularyDescriptor = FetchDescriptor<VocabularyWord>()
@@ -151,7 +155,28 @@ class ImportExportService {
             exportedWordReplacements = Dictionary(replacements.map { ($0.originalText, $0.replacementText) }, uniquingKeysWith: { _, last in last })
         }
 
+        #endif
         let punctuationCleanupMode = PunctuationCleanupMode.current()
+        #if SILOQUY_REDESIGN
+        let generalSettingsToExport = GeneralBackup(
+            isMenuBarOnly: menuBarManager.isMenuBarOnly,
+            recorderType: recorderUIManager.recorderType,
+            isSoundFeedbackEnabled: soundManager.isEnabled,
+            isSystemMuteEnabled: mediaController.isSystemMuteEnabled,
+            isTextFormattingEnabled: UserDefaults.standard.bool(forKey: keyIsTextFormattingEnabled),
+            punctuationCleanupMode: punctuationCleanupMode,
+            removePunctuation: punctuationCleanupMode == .removeAll,
+            lowercaseTranscription: UserDefaults.standard.bool(forKey: keyLowercaseTranscription),
+            restoreClipboardAfterPaste: UserDefaults.standard.bool(forKey: "restoreClipboardAfterPaste"),
+            clipboardRestoreDelay: UserDefaults.standard.double(forKey: "clipboardRestoreDelay")
+        )
+        let exportedSettings = BackupFile(
+            version: currentSettingsVersion,
+            vocabularyWords: exportedDictionaryItems,
+            wordReplacements: exportedWordReplacements,
+            generalSettings: generalSettingsToExport
+        )
+        #else
         let generalSettingsToExport = GeneralBackup(
             primaryRecordingShortcut: ShortcutStore.shortcut(for: .primaryRecording).map(ShortcutBackup.init),
             secondaryRecordingShortcut: ShortcutStore.shortcut(for: .secondaryRecording).map(ShortcutBackup.init),
@@ -192,24 +217,26 @@ class ImportExportService {
         let exportedSettings = BackupFile(
             version: currentSettingsVersion,
             customPrompts: exportablePrompts,
-            powerModeConfigs: powerConfigs,
-            powerModeShortcuts: powerModeShortcuts.isEmpty ? nil : powerModeShortcuts,
             vocabularyWords: exportedDictionaryItems,
             wordReplacements: exportedWordReplacements,
             generalSettings: generalSettingsToExport,
-            customEmojis: emojiManager.customEmojis,
             customCloudModels: customModels
         )
-
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .prettyPrinted
+        #endif
 
         do {
-            let jsonData = try encoder.encode(exportedSettings)
-
             let savePanel = NSSavePanel()
+            #if SILOQUY_REDESIGN
+            let data = try DevSettingsArchive.encode(exportedSettings)
+            savePanel.allowedContentTypes = [.propertyList]
+            savePanel.nameFieldStringValue = "Siloquy-Settings-v1.plist"
+            #else
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .prettyPrinted
+            let data = try encoder.encode(exportedSettings)
             savePanel.allowedContentTypes = [UTType.json]
             savePanel.nameFieldStringValue = "Siloquy_Settings_Backup.json"
+            #endif
             savePanel.title = "Export Siloquy Settings"
             savePanel.message = "Choose a location to save your settings."
 
@@ -217,7 +244,11 @@ class ImportExportService {
                 if savePanel.runModal() == .OK {
                     if let url = savePanel.url {
                         do {
-                            try jsonData.write(to: url)
+                            #if SILOQUY_REDESIGN
+                            try data.write(to: url, options: .atomic)
+                            #else
+                            try data.write(to: url)
+                            #endif
                             self.showAlert(title: "Export Successful", message: "Your settings have been successfully exported to \(url.lastPathComponent).")
                         } catch {
                             self.showAlert(title: "Export Error", message: "Could not save settings to file: \(error.localizedDescription)")
@@ -228,14 +259,18 @@ class ImportExportService {
                 }
             }
         } catch {
-            self.showAlert(title: "Export Error", message: "Could not encode settings to JSON: \(error.localizedDescription)")
+            self.showAlert(title: "Export Error", message: "Could not encode settings. \(error.localizedDescription)")
         }
     }
 
     @MainActor
     func importSettings(enhancementService: AIEnhancementService, recordingShortcutManager: RecordingShortcutManager, menuBarManager: MenuBarManager, mediaController: MediaController, playbackController: PlaybackController, soundManager: SoundManager, recorderUIManager: RecorderUIManager, modelContext: ModelContext, transcriptionModelManager: TranscriptionModelManager) {
         let openPanel = NSOpenPanel()
+        #if SILOQUY_REDESIGN
+        openPanel.allowedContentTypes = [.propertyList, .json]
+        #else
         openPanel.allowedContentTypes = [UTType.json]
+        #endif
         openPanel.canChooseFiles = true
         openPanel.canChooseDirectories = false
         openPanel.allowsMultipleSelection = false
@@ -253,6 +288,9 @@ class ImportExportService {
         }
 
         do {
+            #if SILOQUY_REDESIGN
+            let backup = try DevSettingsArchive.decode(Data(contentsOf: url))
+            #else
             let jsonData = try Data(contentsOf: url)
             let decoder = JSONDecoder()
             let backup = try decoder.decode(BackupFile.self, from: jsonData)
@@ -261,7 +299,19 @@ class ImportExportService {
                 showAlert(title: "Version Mismatch", message: "The imported settings file (version \(backup.version)) is from a different version than your application (version \(currentSettingsVersion)). Proceeding with import, but be aware of potential incompatibilities.")
             }
 
-            guard let selectedCategories = presentImportSelectionDialog() else {
+            #endif
+
+            #if SILOQUY_REDESIGN
+            let preview = DevBackupPreview(backup)
+            guard !preview.categories.isEmpty else {
+                showAlert(title: "Nothing to import", message: preview.summary)
+                return
+            }
+            let selection = presentImportSelectionDialog(categories: preview.categories, message: preview.summary)
+            #else
+            let selection = presentImportSelectionDialog()
+            #endif
+            guard let selectedCategories = selection else {
                 showAlert(title: "Import Canceled", message: "No settings were imported.")
                 return
             }
@@ -271,7 +321,7 @@ class ImportExportService {
                 return
             }
 
-            try BackupImporter.apply(
+            let summary = try BackupImporter.apply(
                 backup,
                 categories: selectedCategories,
                 enhancementService: enhancementService,
@@ -285,20 +335,27 @@ class ImportExportService {
                 transcriptionModelManager: transcriptionModelManager
             )
 
+            #if SILOQUY_REDESIGN
+            showAlert(title: "Import complete", message: summary.joined(separator: "\n"))
+            #else
             showImportSuccessAlert(
                 message: "Settings imported successfully from \(url.lastPathComponent).\n\nImported: \(categorySummary(for: selectedCategories)).",
                 needsAPIKeyReminder: needsAPIKeyReminder(for: selectedCategories)
             )
+            #endif
         } catch {
             showAlert(title: "Import Error", message: "Error importing settings: \(error.localizedDescription). The file might be corrupted or not in the correct format.")
         }
     }
 
-    private func presentImportSelectionDialog() -> Set<BackupCategory>? {
-        let accessory = BackupOptions()
+    private func presentImportSelectionDialog(
+        categories: Set<BackupCategory> = Set(BackupCategory.allCases),
+        message: String = "Choose what to import from this backup."
+    ) -> Set<BackupCategory>? {
+        let accessory = BackupOptions(categories: categories)
         let alert = NSAlert()
         alert.messageText = "Import Settings"
-        alert.informativeText = "Choose what to import from this backup."
+        alert.informativeText = message
         alert.alertStyle = .informational
         alert.accessoryView = accessory.view
         alert.addButton(withTitle: "Import")
@@ -324,7 +381,11 @@ class ImportExportService {
     }
 
     private func needsAPIKeyReminder(for categories: Set<BackupCategory>) -> Bool {
-        !categories.isDisjoint(with: [.prompts, .powerMode, .customModels])
+        #if SILOQUY_REDESIGN
+        false
+        #else
+        !categories.isDisjoint(with: [.prompts, .customModels])
+        #endif
     }
 
     private func showAlert(title: String, message: String) {

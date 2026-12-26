@@ -12,10 +12,6 @@ struct EmailSupport {
         return """
 
         ------------------------
-        ✨ **SCREEN RECORDING HIGHLY RECOMMENDED** ✨
-        ▶️ Create a quick screen recording showing the issue!
-        ▶️ It helps me understand and fix the problem much faster.
-
         📝 ISSUE DETAILS:
         - What steps did you take before the issue occurred?
         - What did you expect to happen?

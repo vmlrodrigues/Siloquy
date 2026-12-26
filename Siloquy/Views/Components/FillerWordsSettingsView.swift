@@ -18,6 +18,7 @@ struct FillerWordChip: View {
                     .font(.system(size: 10))
             }
             .buttonStyle(.borderless)
+            .accessibilityLabel("Remove \(word) from filler words")
             .onHover { hover in
                 withAnimation(.easeInOut(duration: 0.2)) {
                     isHovered = hover
@@ -49,49 +50,59 @@ struct FillerWordsSettingsView: View {
                 Text("Remove filler words")
                 InfoTip("Automatically remove filler words like 'uh', 'um', 'hmm' from transcriptions.")
                 Spacer()
-                Toggle("", isOn: $removeFillerWords)
+                Toggle("Remove filler words", isOn: $removeFillerWords)
                     .toggleStyle(.switch)
                     .labelsHidden()
             }
 
             if removeFillerWords {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        TextField("Add filler word", text: $newWord)
-                            .textFieldStyle(.roundedBorder)
-                            .accessibilityLabel("Add filler word")
-                            .onSubmit { addWord() }
-
-                        Button(action: addWord) {
-                            Image(systemName: "plus.circle.fill")
-                                .symbolRenderingMode(.hierarchical)
-                                .foregroundStyle(.blue)
-                                .font(.system(size: 16, weight: .semibold))
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Add filler word")
-                        .disabled(newWord.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                    .padding(.vertical, 4)
-
-                    if !fillerWordManager.fillerWords.isEmpty {
-                        FlowLayout(spacing: 6) {
-                            ForEach(fillerWordManager.fillerWords, id: \.self) { word in
-                                FillerWordChip(word: word) {
-                                    withAnimation(.easeInOut(duration: 0.2)) {
-                                        fillerWordManager.removeWord(word)
-                                    }
-                                }
-                            }
-                        }
-                    }
+                #if SILOQUY_REDESIGN
+                DisclosureGroup("Edit filler words") {
+                    wordEditor
                 }
+                #else
+                wordEditor
+                #endif
             }
         }
         .alert("Duplicate Word", isPresented: $showDuplicateAlert) {
             Button("OK", role: .cancel) {}
         } message: {
             Text("This filler word is already in the list.")
+        }
+    }
+
+    private var wordEditor: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                TextField("Add filler word", text: $newWord)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("Add filler word")
+                    .onSubmit { addWord() }
+
+                Button(action: addWord) {
+                    Image(systemName: "plus.circle.fill")
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(Color.accentColor)
+                        .font(.system(size: 16, weight: .semibold))
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Add filler word")
+                .disabled(newWord.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            .padding(.vertical, 4)
+
+            if !fillerWordManager.fillerWords.isEmpty {
+                FlowLayout(spacing: 6) {
+                    ForEach(fillerWordManager.fillerWords, id: \.self) { word in
+                        FillerWordChip(word: word) {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                fillerWordManager.removeWord(word)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

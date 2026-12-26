@@ -68,10 +68,14 @@ class FluidAudioTranscriptionService: TranscriptionService {
         }
 
         let task = Task {
-            try await AsrModels.downloadAndLoad(
-                configuration: nil,
-                version: version
-            )
+            do {
+                return try await FluidAudioModelManager.loadModels(for: version)
+            } catch {
+                #if SILOQUY_REDESIGN
+                await DictationLanguageManager.shared.parakeet?.reportLoadFailure(error, for: version)
+                #endif
+                throw error
+            }
         }
         loadingTask = (version, task)
 
@@ -108,13 +112,17 @@ class FluidAudioTranscriptionService: TranscriptionService {
             throw ASRError.notInitialized
         }
 
+        #if SILOQUY_REDESIGN
+        let selectedLanguage = SpeechRequest.selectedLanguage
+        #else
         let selectedLanguage = UserDefaults.standard.string(forKey: "SelectedLanguage")
+        #endif
         let languageHint = Self.languageHint(from: selectedLanguage, model: model)
         let languageCode = Self.explicitLanguageCode(from: selectedLanguage, model: model)
         let audioSamples = try readAudioSamples(from: audioURL)
 
         let durationSeconds = Double(audioSamples.count) / 16000.0
-        let isVADEnabled = UserDefaults.standard.bool(forKey: "IsVADEnabled")
+        let isVADEnabled = AppDefaults.detectsSpeech
 
         var speechAudio = audioSamples
         if durationSeconds >= 20.0, isVADEnabled {
