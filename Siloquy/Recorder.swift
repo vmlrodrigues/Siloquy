@@ -19,6 +19,9 @@ class Recorder: NSObject, ObservableObject {
     private let audioSetupQueue = DispatchQueue(label: "com.victorrodrigues.siloquy.audioSetup", qos: .userInitiated)
     private var audioMuteTask: Task<Void, Never>?
     private var audioRestorationTask: Task<Void, Never>?
+    #if SILOQUY_REDESIGN
+    private(set) var feedback = DictationFeedback()
+    #endif
     private let smoothedValuesLock = NSLock()
     private var smoothedAverage: Float = 0
     private var smoothedPeak: Float = 0
@@ -84,6 +87,7 @@ class Recorder: NSObject, ObservableObject {
             if let deviceName = deviceManager.availableDevices.first(where: { $0.id == newDeviceID })?.name {
                 await MainActor.run {
                     NotificationManager.shared.showNotification(
+                        context: .recording,
                         title: "Switched to: \(deviceName)",
                         type: .info
                     )
@@ -104,6 +108,17 @@ class Recorder: NSObject, ObservableObject {
         }
     }
 
+    #if SILOQUY_REDESIGN
+    func beginDictation() {
+        feedback = DictationFeedback()
+    }
+
+    func audioRestored(for take: DictationFeedback) {
+        guard take === feedback else { return }
+        take.audioRestored()
+    }
+    #endif
+
     func scheduleSystemMute(afterDelayNanoseconds delay: UInt64 = 250_000_000) {
         audioMuteTask?.cancel()
         audioMuteTask = Task { [weak self] in
@@ -121,7 +136,7 @@ class Recorder: NSObject, ObservableObject {
         let lastDeviceID = UserDefaults.standard.string(forKey: "lastUsedMicrophoneDeviceID")
         if String(currentDeviceID) != lastDeviceID {
             if let deviceName = deviceManager.availableDevices.first(where: { $0.id == currentDeviceID })?.name {
-                NotificationManager.shared.showNotification(title: "Using: \(deviceName)", type: .info)
+                NotificationManager.shared.showNotification(context: .recording, title: "Using: \(deviceName)", type: .info)
             }
         }
         UserDefaults.standard.set(String(currentDeviceID), forKey: "lastUsedMicrophoneDeviceID")
@@ -198,8 +213,14 @@ class Recorder: NSObject, ObservableObject {
 
         audioMeter = AudioMeter(averagePower: 0, peakPower: 0)
 
+        #if SILOQUY_REDESIGN
+        let feedback = self.feedback
+        #endif
         audioRestorationTask = Task {
             await mediaController.unmuteSystemAudio()
+            #if SILOQUY_REDESIGN
+            if !Task.isCancelled { audioRestored(for: feedback) }
+            #endif
             await playbackController.resumeMedia()
         }
         deviceManager.isRecordingActive = false
@@ -214,6 +235,7 @@ class Recorder: NSObject, ObservableObject {
         // Notify the user about the recording failure
         await MainActor.run {
             NotificationManager.shared.showNotification(
+                context: .recording,
                 title: "Recording Failed: \(error.localizedDescription)",
                 type: .error
             )

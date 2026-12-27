@@ -6,6 +6,34 @@ import Testing
 
 struct DevHistoryTests {
     @MainActor
+    @Test(arguments: [true, false])
+    func fileWarningSurvivesLanguageChangeAndUndo(translation: Bool) throws {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: Transcription.self, configurations: config)
+        let entry = Transcription(text: "Olá", duration: 1)
+        let files = AudioTranscriptionManager()
+        let file = AudioFileQueueItem(url: URL(filePath: "/example.wav"))
+        file.transcription = try AudioTranscriptionManager.finishFile(
+            entry, policy: .keep, in: container.mainContext, refinementRequested: !translation,
+            writingLimit: translation ? .incompleteOutput : nil
+        )
+        files.queue = [file]
+        let warning = try #require(file.transcription?.writingWarning)
+        let portuguese = try #require(DictationLanguage.named("pt-PT"))
+        let original = entry.historyVersion
+        let corrected = original.withLanguage(portuguese)
+        #expect(try entry.replaceHistoryVersion(original, with: corrected, raw: "Olá", files: files))
+        #expect(file.transcription?.writingWarning == warning)
+        let valid = Transcription.HistoryVersion(text: translation ? "Hello" : "Olá!", model: "Gemma",
+            prompt: translation ? "Translate" : "Refine", duration: 0.4, languageID: portuguese.id)
+        #expect(try entry.replaceHistoryVersion(corrected, with: valid, raw: "Olá", files: files))
+        #expect(file.transcription?.writingWarning == nil)
+        #expect(try entry.replaceHistoryVersion(valid, with: corrected, raw: "Olá", files: files))
+        #expect(file.transcription?.writingWarning == warning)
+        #expect(file.transcription?.historyText == "Olá")
+    }
+
+    @MainActor
     @Test func editsAndUndoRefreshTheMatchingFileResult() throws {
         let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
         let container = try ModelContainer(for: Transcription.self, configurations: config)

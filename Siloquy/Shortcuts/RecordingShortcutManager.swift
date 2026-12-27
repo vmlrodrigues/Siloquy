@@ -20,24 +20,6 @@ struct ShortcutRecovery {
     static func needsRetry(monitoring: Bool, suspended: Bool) -> Bool {
         !monitoring && !suspended
     }
-
-    #if SILOQUY_REDESIGN
-    // On 27.3, System Settings can report approval before the system accepts
-    // keystrokes. Catch that transition even if the user is already in an editor.
-    static func waitForKeyboardAccess(
-        delays: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15)],
-        read: () -> DictationAccess = { .read() }, refresh: () -> Void
-    ) async {
-        for delay in delays {
-            do { try await Task.sleep(for: delay) } catch { return }
-            guard !Task.isCancelled else { return }
-            if !read().awaitingKeystrokes {
-                refresh()
-                return
-            }
-        }
-    }
-    #endif
 }
 
 @MainActor
@@ -88,7 +70,6 @@ class RecordingShortcutManager: ObservableObject {
     private var recoveryObserver: AnyCancellable?
     #if SILOQUY_REDESIGN
     private var settingsObserver: AnyCancellable?
-    private var keyboardAccessCheck: Task<Void, Never>?
     #endif
     private var isOnboardingActive = !SetupProgress.isComplete
     private var isEditingShortcut = false
@@ -280,14 +261,15 @@ class RecordingShortcutManager: ObservableObject {
     private func refreshShortcutMonitoring() {
         #if SILOQUY_REDESIGN
         let access = DictationAccess.read()
-        defer { DevShortcutHints.shared.update(access: access, listenerActive: recordingListenerActive) }
-        keyboardAccessCheck?.cancel()
-        keyboardAccessCheck = nil
-        if !monitoringSuspended && access.awaitingKeystrokes {
-            keyboardAccessCheck = Task { [weak self] in
-                await ShortcutRecovery.waitForKeyboardAccess {
-                    self?.refreshShortcutMonitoring()
-                }
+        defer {
+            DevShortcutHints.shared.update(
+                access: access, listenerActive: recordingListenerActive,
+                configured: isShortcutConfigured, suspended: monitoringSuspended
+            ) { [weak self] in
+                // A pending grant has no keyboard tap to rebuild. Leave the
+                // user's middle-click gesture alone while approval settles.
+                if access.awaitingKeystrokes && DictationAccess.read() == access { return }
+                self?.refreshShortcutMonitoring()
             }
         }
         miniRecorderShortcutManager.isSuspended = monitoringSuspended || !access.allowed
@@ -495,9 +477,6 @@ class RecordingShortcutManager: ObservableObject {
     }
     
     deinit {
-        #if SILOQUY_REDESIGN
-        keyboardAccessCheck?.cancel()
-        #endif
         if let shortcutChangeObserver {
             NotificationCenter.default.removeObserver(shortcutChangeObserver)
         }

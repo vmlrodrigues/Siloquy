@@ -17,7 +17,7 @@ struct DevRecordingSettings: View {
             Section("Recording") {
                 DevMicrophonePicker()
                 Toggle("Show words as I speak", isOn: $livePreview)
-                Toggle("Play start and stop sounds", isOn: $sounds.isEnabled)
+                Toggle("Play dictation sounds", isOn: $sounds.isEnabled)
                 Toggle("Mute other audio while recording", isOn: $media.isSystemMuteEnabled)
                 LegacyMediaSetting()
             }

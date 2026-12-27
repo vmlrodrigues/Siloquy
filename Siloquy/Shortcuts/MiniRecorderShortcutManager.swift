@@ -68,6 +68,9 @@ class MiniRecorderShortcutManager: ObservableObject {
     }
 
     private func resetEscapeState() {
+        #if SILOQUY_REDESIGN
+        if firstEscapePressTime != nil { NotificationManager.shared.dismissEscapeHint() }
+        #endif
         firstEscapePressTime = nil
         escapeTimeoutTask?.cancel()
         escapeTimeoutTask = nil
@@ -162,7 +165,7 @@ class MiniRecorderShortcutManager: ObservableObject {
         switch action {
         case .cancelRecorder:
             guard ShortcutStore.shortcut(for: .cancelRecorder) != nil else { return }
-            await recorderUIManager.cancelRecording()
+            await recorderUIManager.cancelRecording(.cancelShortcut)
         #if !SILOQUY_REDESIGN
         case .toggleEnhancement:
             guard let enhancementService = engine.getEnhancementService() else { return }
@@ -192,21 +195,21 @@ class MiniRecorderShortcutManager: ObservableObject {
         if let firstTime = firstEscapePressTime,
            now.timeIntervalSince(firstTime) <= escapeDoublePressThreshold {
             resetEscapeState()
-            await recorderUIManager.cancelRecording()
+            await recorderUIManager.cancelRecording(.cancelShortcut)
             return
         }
 
         firstEscapePressTime = now
         NotificationManager.shared.showNotification(
+            context: .escapeHint,
             title: "Press ESC again to cancel recording",
             type: .info,
             duration: escapeDoublePressThreshold
         )
         escapeTimeoutTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64((self?.escapeDoublePressThreshold ?? 1.5) * 1_000_000_000))
-            await MainActor.run {
-                self?.firstEscapePressTime = nil
-            }
+            guard !Task.isCancelled, self?.firstEscapePressTime == now else { return }
+            self?.firstEscapePressTime = nil
         }
     }
 

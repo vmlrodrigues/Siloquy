@@ -100,6 +100,8 @@ struct DevSpeechPreparationTests {
     @Test(arguments: [
         ("pt-PT", "apple-speech", "parakeet-tdt-0.6b-v3"),
         ("sv-SE", "ggml-large-v3-turbo-q5_0", "parakeet-tdt-0.6b-v3"),
+        // 0.18 could assign Apple Speech before the onboarding download.
+        ("en-US", "apple-speech", "parakeet-tdt-0.6b-v2"),
         ("en-US", "ggml-large-v3-turbo-q5_0", "parakeet-tdt-0.6b-v2"),
         ("uk-UA", "parakeet-tdt-0.6b-v3", "ggml-large-v3-turbo-q5_0")
     ])
@@ -142,8 +144,32 @@ struct DevSpeechPreparationTests {
             active: { $0.requiredModelName }, ready: [DictationLanguage.appleNative], installedAppleLocales: [])
         #expect(plan.map { $0.languages.count } == [3, 1, 1, 2])
         #expect(Set(plan.map(\.id)).count == 4)
-        #expect(DevSpeechPreparation.spaceNeeded(for: plan) == (494 + 547 + 547) << 20)
+        // V3 now needs the largest staging copy, even when three locales share it.
+        #expect(DevSpeechPreparation.spaceNeeded(for: plan) == 2 * ParakeetRevision.multilingualDownloadBytes + 574_041_195)
         #expect(DevSpeechPreparation.spaceNeeded(for: []) == 0)
+    }
+
+    @Test func englishAndPortugueseUseSeparateFreshDownloadSizes() throws {
+        let portuguese = try #require(DictationLanguage.named("pt-PT"))
+        let plan = DevSpeechPreparation.plan(
+            for: [.english, portuguese], target: { $0.allowedModels(from: catalogue).first },
+            active: { _ in nil }, ready: [], installedAppleLocales: [])
+        let english = try #require(plan.first { $0.id == "parakeet-tdt-0.6b-v2" })
+        let multilingual = try #require(plan.first { $0.id == DictationLanguage.parakeetV3 })
+        #expect(english.languages.map(\.id) == [DictationLanguage.english.id])
+        #expect(multilingual.languages.map(\.id) == [portuguese.id])
+        #expect(english.estimatedBytes == 464_413_250)
+        #expect(english.downloadSize == "464 MB")
+        #expect(multilingual.estimatedBytes == 632_169_729)
+        #expect(multilingual.downloadSize == "632 MB")
+        #expect(ModelUpdate.parakeet.size == "595 MB")
+
+        let cached = DevSpeechPreparation.plan(
+            for: [portuguese], target: { _ in multilingual.model }, active: { _ in nil },
+            ready: [multilingual.id], installedAppleLocales: [])
+        let verification = try #require(cached.first)
+        #expect(verification.estimatedBytes == 0)
+        #expect(verification.downloadSize == nil)
     }
 
     @Test func cachedParakeetMustLoadBeforeMigrationSucceeds() async throws {

@@ -126,6 +126,11 @@ class MenuBarManager: ObservableObject {
     func openMainWindowAndNavigate(to destination: String) {
         logger.notice("openMainWindowAndNavigate: requested destination=\(destination, privacy: .public), isMenuBarOnly=\(self.isMenuBarOnly, privacy: .public)")
 
+        #if SILOQUY_REDESIGN
+        if WindowManager.shared.showMainWindow(at: destination) == nil {
+            logger.notice("Navigation queued until the workspace is available")
+        }
+        #else
         NSApplication.shared.setActivationPolicy(.regular)
         logger.notice("openMainWindowAndNavigate: activation policy set to .regular")
 
@@ -145,6 +150,7 @@ class MenuBarManager: ObservableObject {
             )
             self?.logger.notice("openMainWindowAndNavigate: navigation notification posted for \(destination, privacy: .public)")
         }
+        #endif
     }
 
     func openHistoryWindow() {

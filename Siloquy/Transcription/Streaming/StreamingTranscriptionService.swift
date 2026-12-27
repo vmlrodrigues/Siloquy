@@ -87,7 +87,7 @@ class StreamingTranscriptionService {
     private var committedSegments: [String] = []
     private let modelContext: ModelContext
     private let fluidAudioService: FluidAudioTranscriptionService?
-    private var onPartialTranscript: ((String) -> Void)?
+    private var onPartialTranscript: (@MainActor (String) -> Void)?
     private let metrics = StreamingMetrics()
     private var stopStartedAt: Date?
     private var firstPartialLogged = false
@@ -98,7 +98,7 @@ class StreamingTranscriptionService {
     /// Explicit local ASR language supplied to this connection, never reread at stop.
     private(set) var capturedLanguageCode: String?
 
-    init(modelContext: ModelContext, fluidAudioService: FluidAudioTranscriptionService? = nil, onPartialTranscript: ((String) -> Void)? = nil) {
+    init(modelContext: ModelContext, fluidAudioService: FluidAudioTranscriptionService? = nil, onPartialTranscript: (@MainActor (String) -> Void)? = nil) {
         self.modelContext = modelContext
         self.fluidAudioService = fluidAudioService
         self.onPartialTranscript = onPartialTranscript
@@ -251,6 +251,15 @@ class StreamingTranscriptionService {
 
     // MARK: - Private
 
+    static func agreementConfig(for modelName: String, hasPreview: Bool) -> AgreementConfig {
+        var config = AgreementConfig()
+        #if SILOQUY_REDESIGN
+        config.livePreview = hasPreview && UserDefaults.standard.bool(forKey: "showLiveTextPreview")
+        config.recoverJoinWord = FluidAudioModelManager.asrVersion(for: modelName) == .v2
+        #endif
+        return config
+    }
+
     func createProvider(for model: any TranscriptionModel) -> StreamingTranscriptionProvider {
         if model.provider == .nativeApple {
             return NativeAppleStreamingProvider()
@@ -259,7 +268,8 @@ class StreamingTranscriptionService {
             guard let fluidAudioService else {
                 fatalError("FluidAudioTranscriptionService required for FluidAudio streaming. Ensure it is passed to StreamingTranscriptionService.")
             }
-            return FluidAudioStreamingProvider(fluidAudioService: fluidAudioService)
+            let config = Self.agreementConfig(for: model.name, hasPreview: onPartialTranscript != nil)
+            return FluidAudioStreamingProvider(fluidAudioService: fluidAudioService, config: config)
         }
         guard let cloudProvider = CloudProviderRegistry.provider(for: model.provider),
               let streamingProvider = cloudProvider.makeStreamingProvider(modelContext: modelContext) else {
@@ -317,10 +327,9 @@ class StreamingTranscriptionService {
                     await MainActor.run {
                         let segment = text.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !segment.isEmpty else { return }
+                        // Parakeet immediately sends the whole preview. Showing
+                        // only the prefix here briefly rewinds the caption.
                         self.committedSegments.append(segment)
-                        if self.state == .streaming {
-                            self.onPartialTranscript?(self.committedSegments.joined(separator: " "))
-                        }
                     }
                 #endif
                 case .committed(let text):
@@ -350,12 +359,18 @@ class StreamingTranscriptionService {
                             self.logger.notice("Streaming first partial event chars=\(text.count, privacy: .public)")
                         }
                         if self.state == .streaming {
+                            if self.provider is FluidAudioStreamingProvider {
+                                // The preview already includes confirmed words,
+                                // even if normalisation changed their spelling.
+                                self.onPartialTranscript?(text)
+                                return
+                            }
                             let prefix = self.committedSegments.joined(separator: " ")
                             let display: String
                             if prefix.isEmpty {
                                 display = text
                             } else if text.hasPrefix(prefix) || text.hasPrefix(prefix + " ") {
-                                // Provider already sends cumulative partials (e.g. FluidAudio fullText).
+                                // Some providers already send cumulative partials.
                                 display = text
                             } else {
                                 display = prefix + " " + text

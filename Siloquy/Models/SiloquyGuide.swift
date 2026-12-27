@@ -1,26 +1,24 @@
-#if SILOQUY_REDESIGN
 import Foundation
 
-/// The preview builds use the same pages as the website, even on an offline
-/// Mac. Public builds can point to updated instructions after publication.
+/// Keep instructions in sync with the installed version, including offline.
 enum SiloquyGuide: String, CaseIterable {
-    case install, permissions, languages, shortcuts
+    case use, setup, install, permissions, languages, shortcuts, help
     case practice = "try-it"
     case writingTools = "writing-tools"
 
     var url: URL {
-        #if LOCAL_BUILD || SILOQUY_PRIVATE_BETA
-        let page = Bundle.main.url(forResource: "guide", withExtension: "html")
-            ?? URL(string: "https://siloquy.jeunj.com/")!
-        #else
-        let page = URL(string: "https://siloquy.jeunj.com/guide.html")!
-        #endif
+        destination(offlinePage: Bundle.main.url(forResource: "guide", withExtension: "html"))
+    }
+
+    func destination(offlinePage: URL?) -> URL {
+        let page = offlinePage ?? URL(string: "https://siloquy.jeunj.com/guide.html")!
         var parts = URLComponents(url: page, resolvingAgainstBaseURL: false)
         parts?.fragment = rawValue
         return parts?.url ?? page
     }
 }
 
+#if SILOQUY_REDESIGN
 extension SetupProgress {
     var guide: SiloquyGuide {
         switch self {

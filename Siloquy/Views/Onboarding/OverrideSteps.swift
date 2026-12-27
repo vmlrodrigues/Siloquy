@@ -116,6 +116,7 @@ struct OverrideSteps: View {
         .frame(width: 728)
         .foregroundStyle(Color.siloquyInk)
         .background(Color.siloquyPaper)
+        .focusEffectDisabled()
     }
 
     private func step<Detail: View, Art: View>(_ title: String,

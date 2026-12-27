@@ -39,9 +39,14 @@ class AudioFileQueueItem: Identifiable, ObservableObject {
         let transcriptionModelName: String?
         let promptName: String?
         let historyResultLabel: String
+        // A successful edit hides the original warning. Undo can bring it
+        // back, even after an intervening change to the source language.
+        private let originalWritingWarning: String?
+        var writingWarning: String? { enhancedText == nil ? originalWritingWarning : nil }
         var historyText: String { enhancedText ?? text }
 
-        init(_ transcript: Transcription, saved: Bool) {
+        init(_ transcript: Transcription, saved: Bool, writingWarning: String? = nil) {
+            originalWritingWarning = writingWarning
             historyID = saved ? transcript.id : nil
             text = transcript.historyRawText ?? ""
             enhancedText = transcript.historyEnhancedText
@@ -49,6 +54,10 @@ class AudioFileQueueItem: Identifiable, ObservableObject {
             transcriptionModelName = transcript.transcriptionModelName
             promptName = transcript.promptName
             historyResultLabel = transcript.historyResultLabel
+        }
+
+        func refreshed(from transcript: Transcription) -> Self {
+            Self(transcript, saved: true, writingWarning: originalWritingWarning)
         }
     }
     @Published var transcription: Result?

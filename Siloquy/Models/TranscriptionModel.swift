@@ -197,7 +197,6 @@ struct WhisperModel: TranscriptionModel {
     let id = UUID()
     let name: String
     let displayName: String
-    let size: String
     let supportedLanguages: [String: String]
     let description: String
     let speed: Double
@@ -205,8 +204,9 @@ struct WhisperModel: TranscriptionModel {
     let ramUsage: Double
     let provider: ModelProvider = .whisper
 
-    var downloadURL: String {
-        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/\(filename)"
+    var size: String {
+        guard let revision = WhisperRevision.named(name) else { return "Unavailable" }
+        return LocalModel.formattedSize(revision.downloadBytes)
     }
 
     var filename: String {

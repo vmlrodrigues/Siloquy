@@ -97,6 +97,10 @@ final class AccessibilityGuide: ObservableObject {
         requested = true
     }
 
+    // Scrolling through the list is part of finding Siloquy. A click can
+    // navigate to another pane or open an authentication dialog.
+    static let dismissalEvents: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+
     func show(_ access: Binding<DictationAccess>) {
         prepareHandoff()
         let initial = DictationAccess.read()
@@ -110,9 +114,7 @@ final class AccessibilityGuide: ObservableObject {
         // monitor excludes Siloquy's own panel, so its icon remains draggable.
         let keyCount = Self.keyDownCount
         session = Session()
-        var interactions: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        if initial.needsOverrideChoice { interactions.insert(.scrollWheel) }
-        let click = NSEvent.addGlobalMonitorForEvents(matching: interactions) {
+        let click = NSEvent.addGlobalMonitorForEvents(matching: Self.dismissalEvents) {
             [weak self] _ in self?.hideGuide()
         }
         if let click { mouseMonitor = AnyCancellable { NSEvent.removeMonitor(click) } }

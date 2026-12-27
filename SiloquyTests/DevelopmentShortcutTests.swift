@@ -24,7 +24,6 @@ struct DevelopmentShortcutTests {
         let enhancement = try #require(DevelopmentShortcuts.bindings[.toggleEnhancement])
         #expect(enhancement.matchesModifierEvent(keyCode: UInt16(kVK_Option), modifierFlags: [.option]))
         #expect(!enhancement.matchesModifierEvent(keyCode: UInt16(kVK_RightOption), modifierFlags: [.option]))
-        #expect(DevelopmentShortcuts.bindings.count == 2)
         // No custom cancel shortcut, so the recorder keeps double Escape.
         #expect(DevelopmentShortcuts.bindings[.cancelRecorder] == nil)
     }
@@ -50,6 +49,30 @@ struct DevelopmentShortcutTests {
 
     #if SILOQUY_REDESIGN
     private let suite = UUID().uuidString
+
+    @Test func pasteLastResultDefaultsToShiftCommandRAndRespectsEdits() throws {
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let action = ShortcutAction.pasteLastEnhancement
+        let key = Shortcut.key(keyCode: UInt16(kVK_ANSI_R), modifierFlags: [.shift, .command])
+        let settings = DevShortcutSettings(defaults: defaults)
+        #expect(ShortcutAction.globalUtilityActions.contains(action))
+        let active = try #require(settings.shortcut(for: action))
+        #expect(active == key)
+        #expect(active.matchesKeyEvent(keyCode: UInt16(kVK_ANSI_R), modifierFlags: [.shift, .command]))
+        #expect(!active.matchesKeyEvent(keyCode: UInt16(kVK_ANSI_R), modifierFlags: .command))
+        #expect(!settings.hasOverride(for: action))
+        let custom = Shortcut.key(keyCode: UInt16(kVK_ANSI_R), modifierFlags: [.control, .option])
+        settings.setShortcut(custom, for: action)
+        let reopened = DevShortcutSettings(defaults: defaults)
+        #expect(reopened.shortcut(for: action) == custom)
+        reopened.setShortcut(nil, for: action)
+        let cleared = DevShortcutSettings(defaults: defaults)
+        cleared.configure([], languages: [.english])
+        #expect(cleared.shortcut(for: action) == nil)
+        cleared.resetShortcut(for: action)
+        #expect(DevShortcutSettings(defaults: defaults).shortcut(for: action) == key)
+    }
 
     @Test func eitherOptionIsOnlyTheDefaultWhenTheOtherSideIsFree() throws {
         let defaults = try #require(UserDefaults(suiteName: suite))

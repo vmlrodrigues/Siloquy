@@ -36,9 +36,8 @@ struct DevRecentHistory: View {
             .padding(.bottom, 12)
 
             if recent.isEmpty {
-                Text(DevRetentionPolicy.current == .history(minutes: 0)
-                     ? "Immediate deletion is on. New dictations won’t appear here."
-                     : "Your first dictation will appear here. Open a recording to see or copy the words.")
+                Text(DevRetentionPolicy.current.immediateDeletionMessage
+                     ?? "Your first dictation will appear here. Open a recording to see or copy the words.")
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 14)
             } else {

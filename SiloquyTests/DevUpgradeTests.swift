@@ -266,7 +266,7 @@ struct DevUpgradeTests {
         #expect(store.shortcut(for: .toggleEnhancement) == nil)
         store.resetAll()
         DevUpgrade.migrateShortcuts(in: defaults, store: store)
-        #expect(store.shortcut(for: .pasteLastEnhancement) == nil)
+        #expect(store.shortcut(for: .pasteLastEnhancement) == paste)
         #expect(defaults.data(forKey: ShortcutAction.pasteLastEnhancement.userDefaultsKey) != nil)
     }
 
@@ -292,12 +292,27 @@ struct DevUpgradeTests {
         #expect(store.shortcut(for: .toggleEnhancement) == rightOption)
     }
 
+    @Test func upgradingKeepsAnExplicitlyClearedPasteShortcut() throws {
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: ShortcutAction.pasteLastEnhancement.userDefaultsKey + "_cleared")
+        let store = DevShortcutSettings(defaults: defaults)
+        #expect(store.importPreviousBindings(reservingRightCommand: false).isEmpty)
+        #expect(DevShortcutSettings(defaults: defaults).shortcut(for: .pasteLastEnhancement) == nil)
+        store.resetAll()
+        #expect(store.shortcut(for: .pasteLastEnhancement) == RecommendedSettings.pasteLastEnhancementShortcut)
+    }
+
     @Test func explicitClearsAndConflictsNeverStealDevKeys() throws {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = DevShortcutSettings(defaults: defaults)
         let key = RecommendedSettings.pasteLastEnhancementShortcut
-        store.setShortcut(key, for: .retryLastTranscription)
+        // An older version could bind ⇧⌘R to another action before it became a default.
+        defaults.set(try JSONEncoder().encode(key), forKey: ShortcutAction.retryLastTranscription.userDefaultsKey)
+        #expect(store.importPreviousBindings(reservingRightCommand: true).isEmpty)
+        #expect(store.shortcut(for: .pasteLastEnhancement) == nil)
+        #expect(store.validationErrorForReset(.pasteLastEnhancement) != nil)
         let command = Shortcut.modifierOnly(keyCode: UInt16(kVK_RightCommand), modifierFlags: .command)
         defaults.set(try JSONEncoder().encode(command), forKey: ShortcutAction.secondaryRecording.userDefaultsKey)
         defaults.set(true, forKey: ShortcutAction.primaryRecording.userDefaultsKey + "_cleared")

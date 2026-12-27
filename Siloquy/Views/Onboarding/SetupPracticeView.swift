@@ -38,10 +38,15 @@ enum PracticeInstructions {
             switch state {
             case .downloading:
                 return "Wait here to try refinement, or start using Siloquy while the download continues in the background."
-            case .error:
-                return "Download failed. You can still dictate without writing tools."
+            case .error(let reason):
+                return "\(reason) You can still dictate without writing tools."
             default:
+                #if SILOQUY_REDESIGN
+                let space = GemmaStorage.requiredSize(for: GemmaService.e4b)
+                return "Allow \(space) of free space. Try refinement here or download later in Writing tools."
+                #else
                 return "Download to try refinement here, or get it later in Writing tools."
+                #endif
             }
         }
         switch stage {
@@ -294,7 +299,10 @@ struct SetupPracticeView: View {
             }
             Spacer()
             if downloaded {
-                if studio.raw.isEmpty {
+                if gemma.engineState == .initializing {
+                    ProgressView().controlSize(.small)
+                    Text("Loading…")
+                } else if studio.raw.isEmpty {
                     Label("Ready", systemImage: "checkmark.circle")
                 } else if studio.enhanced.isEmpty {
                     #if SILOQUY_REDESIGN
@@ -306,9 +314,19 @@ struct SetupPracticeView: View {
                         .disabled(studio.busy)
                 }
             } else if case .downloading(let value) = state {
-                ProgressView(value: value).frame(width: 95)
-                    .accessibilityLabel("Downloading \(local.displayName)")
-                Text(value, format: .percent.precision(.fractionLength(0))).monospacedDigit().accessibilityHidden(true)
+                #if SILOQUY_REDESIGN
+                let checking = gemma.isCheckingDownload
+                #else
+                let checking = false
+                #endif
+                if checking {
+                    ProgressView().controlSize(.small)
+                    Text("Checking download…")
+                } else {
+                    ProgressView(value: value).frame(width: 95)
+                        .accessibilityLabel("Downloading \(local.displayName)")
+                    Text(value, format: .percent.precision(.fractionLength(0))).monospacedDigit().accessibilityHidden(true)
+                }
                 Button("Cancel") { gemma.cancelDownload(for: local) }
             } else {
                 #if SILOQUY_REDESIGN

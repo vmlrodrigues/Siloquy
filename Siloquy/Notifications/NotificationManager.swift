@@ -1,16 +1,51 @@
 import SwiftUI
 import AppKit
 
-class NotificationManager {
-    static let shared = NotificationManager()
+@MainActor
+final class NotificationManager {
+    static let shared = NotificationManager(
+        recorderType: { UserDefaults.standard.string(forKey: "RecorderType") },
+        present: { panel, followsNotch in
+            if followsNotch {
+                panel.orderFrontRegardless()
+            } else {
+                panel.makeKeyAndOrderFront(nil)
+            }
+        }
+    )
+
+    enum Context {
+        case general, recording, escapeHint, recordingResult
+
+        func followsNotch(recorderType: String?) -> Bool {
+            #if SILOQUY_REDESIGN
+            return self != .general && recorderType == "notch"
+            #else
+            return false
+            #endif
+        }
+    }
 
     private var notificationWindow: NSPanel?
     private var dismissTimer: Timer?
+    private var context: Context = .general
+    private var notificationID: UUID?
+    private let recorderType: () -> String?
+    private let present: (NSPanel, Bool) -> Void
+    #if SILOQUY_REDESIGN
+    private weak var recorderPanel: NSPanel?
+    private(set) var hasResultAction = false
+    private var recorderHeight: CGFloat = 0
+    private var lastDisplay: NSNumber?
+    #endif
 
-    private init() {}
+    init(recorderType: @escaping () -> String?, present: @escaping (NSPanel, Bool) -> Void) {
+        self.recorderType = recorderType
+        self.present = present
+    }
 
-    @MainActor
     func showNotification(
+        context: Context = .general,
         title: String,
         type: AppNotificationView.NotificationType,
         duration: TimeInterval = 3.0,
@@ -26,17 +61,20 @@ class NotificationManager {
             notificationWindow = nil
         }
         
-        // Play esc sound for error notifications
         if type == .error {
-            SoundManager.shared.playEscSound()
+            SoundManager.shared.playErrorSound()
         }
         
+        let id = UUID()
+        notificationID = id
+        self.context = context
         var notificationView = AppNotificationView(
             title: title,
             type: type,
             duration: duration,
             onClose: { [weak self] in
                 Task { @MainActor in
+                    guard self?.notificationID == id else { return }
                     self?.dismissNotification()
                 }
             },
@@ -45,6 +83,8 @@ class NotificationManager {
         )
         #if SILOQUY_REDESIGN
         notificationView.secondaryButton = secondaryButton
+        hasResultAction = (context == .recording || context == .recordingResult) &&
+            (actionButton != nil || secondaryButton != nil)
         #endif
         let hostingController = NSHostingController(rootView: notificationView)
         let size = hostingController.view.fittingSize
@@ -63,11 +103,17 @@ class NotificationManager {
         panel.hasShadow = false
         panel.isMovableByWindowBackground = false
         
-        positionWindow(panel)
+        let followsNotch = context.followsNotch(recorderType: recorderType())
+        if followsNotch {
+            panel.level = .statusBar + 4
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+            panel.hidesOnDeactivate = false
+            panel.isOpaque = false
+        }
+        positionWindow(panel, followsNotch: followsNotch)
         panel.alphaValue = 0
-        panel.makeKeyAndOrderFront(nil as Any?)
-        
         self.notificationWindow = panel
+        present(panel, followsNotch)
         
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.3
@@ -80,33 +126,92 @@ class NotificationManager {
             withTimeInterval: duration,
             repeats: false
         ) { [weak self] _ in
-            self?.dismissNotification()
+            Task { @MainActor in
+                guard self?.notificationID == id else { return }
+                self?.dismissNotification()
+            }
         }
     }
 
-    @MainActor
-    private func positionWindow(_ window: NSWindow) {
-        let activeScreen = NSApp.keyWindow?.screen ?? NSScreen.main ?? NSScreen.screens[0]
-        let screenRect = activeScreen.visibleFrame
-        let notificationRect = window.frame
-        
-        // Position notification centered horizontally on screen
-        let notificationX = screenRect.midX - (notificationRect.width / 2)
-        
-        // Position notification near bottom of screen with appropriate spacing
-        let bottomPadding: CGFloat = 24
-        let componentHeight: CGFloat = 34
-        let notificationSpacing: CGFloat = 16
-        let notificationY = screenRect.minY + bottomPadding + componentHeight + notificationSpacing
-        
-        window.setFrameOrigin(NSPoint(x: notificationX, y: notificationY))
+    #if SILOQUY_REDESIGN
+    func notchDidChange(panel: NSPanel, height: CGFloat) {
+        recorderPanel = panel
+        recorderHeight = height
+        if let screen = panel.screen {
+            lastDisplay = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+        }
+        repositionRecorderMessage()
     }
 
-    @MainActor
+    func notchDidHide(panel: NSPanel) {
+        guard recorderPanel === panel else { return }
+        recorderHeight = 0
+        if context == .escapeHint {
+            dismissNotification()
+        } else {
+            repositionRecorderMessage()
+        }
+        recorderPanel = nil
+    }
+
+    private func repositionRecorderMessage() {
+        guard let window = notificationWindow,
+              context.followsNotch(recorderType: recorderType())
+        else { return }
+        positionWindow(window, followsNotch: true)
+    }
+    #endif
+
+    static func origin(size: NSSize, screen: NSRect, visible: NSRect, safeTop: CGFloat,
+                       notchHeight: CGFloat?) -> NSPoint {
+        guard let notchHeight else {
+            // Keep floating-recorder and general notices above the Dock.
+            return NSPoint(x: visible.midX - size.width / 2, y: visible.minY + 74)
+        }
+        let upperEdge = min(visible.maxY, screen.maxY - max(safeTop, notchHeight))
+        let x = min(screen.midX - size.width / 2, visible.maxX - size.width)
+        return NSPoint(x: max(visible.minX, x), y: max(visible.minY, upperEdge - 10 - size.height))
+    }
+
+    private func positionWindow(_ window: NSWindow, followsNotch: Bool) {
+        var screen = NSApp.keyWindow?.screen ?? NSScreen.main ?? NSScreen.screens.first
+        var height: CGFloat?
+        #if SILOQUY_REDESIGN
+        if followsNotch {
+            // The result arrives after the recorder has already been hidden.
+            // Do not follow a newly focused window to a different display.
+            if let recorderPanel {
+                screen = recorderPanel.screen ?? screen
+                height = recorderHeight
+            } else {
+                if context == .recordingResult, let lastDisplay {
+                    screen = NSScreen.screens.first {
+                        ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber) == lastDisplay
+                    } ?? screen
+                }
+                height = 0
+            }
+        }
+        #endif
+        guard let screen else { return }
+        window.setFrameOrigin(Self.origin(size: window.frame.size, screen: screen.frame,
+                                          visible: screen.visibleFrame, safeTop: screen.safeAreaInsets.top,
+                                          notchHeight: height))
+    }
+
+    func dismissEscapeHint() {
+        if context == .escapeHint { dismissNotification() }
+    }
+
     func dismissNotification() {
         guard let window = notificationWindow else { return }
         
         notificationWindow = nil
+        notificationID = nil
+        context = .general
+        #if SILOQUY_REDESIGN
+        hasResultAction = false
+        #endif
         
         dismissTimer?.invalidate()
         dismissTimer = nil
@@ -117,7 +222,6 @@ class NotificationManager {
             window.animator().alphaValue = 0
         }, completionHandler: {
             window.close()
-
         })
     }
 }

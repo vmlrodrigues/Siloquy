@@ -31,6 +31,7 @@ class LastTranscriptionService: ObservableObject {
     private static func canUseHistory() -> Bool {
         guard DevRetentionPolicy.current != .history(minutes: 0) else {
             NotificationManager.shared.showNotification(
+                context: .recording,
                 title: "Immediate deletion is on. Your last dictation wasn’t saved.", type: .warning
             )
             return false
@@ -54,6 +55,7 @@ class LastTranscriptionService: ObservableObject {
         guard let text else {
             Task { @MainActor in
                 NotificationManager.shared.showNotification(
+                    context: .recording,
                     title: "No transcription available",
                     type: .error
                 )
@@ -70,11 +72,13 @@ class LastTranscriptionService: ObservableObject {
         Task { @MainActor in
             if success {
                 NotificationManager.shared.showNotification(
+                    context: .recording,
                     title: "Last transcription copied",
                     type: .success
                 )
             } else {
                 NotificationManager.shared.showNotification(
+                    context: .recording,
                     title: "Failed to copy transcription",
                     type: .error
                 )
@@ -109,7 +113,7 @@ class LastTranscriptionService: ObservableObject {
             #if SILOQUY_REDESIGN
             guard canUseHistory() else { return }
             guard let lastTranscription = getLastTranscription(from: modelContext) else {
-                NotificationManager.shared.showNotification(title: "No recent recording to retry", type: .warning)
+                NotificationManager.shared.showNotification(context: .recording, title: "No recent recording to retry", type: .warning)
                 return
             }
             // retry(_:copy:) resolves and validates the audio, including moved libraries.
@@ -119,6 +123,7 @@ class LastTranscriptionService: ObservableObject {
                   let audioURL = URL(string: audioURLString),
                   FileManager.default.fileExists(atPath: audioURL.path) else {
                 NotificationManager.shared.showNotification(
+                    context: .recording,
                     title: "Cannot retry: Audio file not found",
                     type: .error
                 )
@@ -127,6 +132,7 @@ class LastTranscriptionService: ObservableObject {
 
             guard let currentModel = transcriptionModelManager.currentTranscriptionModel else {
                 NotificationManager.shared.showNotification(
+                    context: .recording,
                     title: Self.missingLanguageMessage,
                     type: .error
                 )
@@ -144,11 +150,11 @@ class LastTranscriptionService: ObservableObject {
                 guard let newTranscription = try await transcriptionService.retry(lastTranscription, copy: true),
                       canUseHistory(), TranscriptionAutoCleanupService.shared.canSelect(newTranscription) else { return }
                 guard let textToCopy = newTranscription.historyText else {
-                    NotificationManager.shared.showNotification(title: "No speech detected", type: .warning)
+                    NotificationManager.shared.showNotification(context: .recording, title: "No speech detected", type: .warning)
                     return
                 }
                 guard ClipboardManager.copyToClipboard(textToCopy) else {
-                    NotificationManager.shared.showNotification(title: "Couldn’t copy the transcription", type: .error)
+                    NotificationManager.shared.showNotification(context: .recording, title: "Couldn’t copy the transcription", type: .error)
                     return
                 }
                 #else
@@ -158,11 +164,13 @@ class LastTranscriptionService: ObservableObject {
                 #endif
 
                 NotificationManager.shared.showNotification(
+                    context: .recording,
                     title: "Copied to clipboard",
                     type: .success
                 )
             } catch {
                 NotificationManager.shared.showNotification(
+                    context: .recording,
                     title: "Retry failed: \(error.localizedDescription)",
                     type: .error
                 )

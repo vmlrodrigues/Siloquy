@@ -35,6 +35,22 @@ struct SetupPracticeTests {
         #expect(unbound.contains("Click Try again") && !unbound.contains("shortcut"))
     }
 
+    @Test func practiceExplainsFreeSpaceAndHowToContinueWhenTheDownloadFails() throws {
+        let offer = PracticeInstructions.writingTools(downloaded: false, state: .notDownloaded, key: nil, stage: .ready)
+        #expect(offer.contains("5.8 GB of free space"))
+        #expect(offer.contains("later in Writing tools"))
+        do {
+            try GemmaStorage.checkSpace(for: GemmaService.e4b, available: 4_000_000_000)
+            Issue.record("The download needs extra room to prepare Gemma")
+        } catch let error as GemmaError {
+            let failure = PracticeInstructions.writingTools(downloaded: false, state: .error(error.localizedDescription),
+                                                             key: nil, stage: .ready)
+            #expect(failure.contains("5.8 GB free"))
+            #expect(failure.contains("try again"))
+            #expect(failure.contains("still dictate without writing tools"))
+        }
+    }
+
     @Test func writingToolsTeachTheConfiguredShortcutOnlyWhenReady() {
         func hint(_ state: DownloadState, key: String? = "⌃F6", stage: PracticeInstructions.Stage = .ready) -> String {
             PracticeInstructions.writingTools(downloaded: state == .downloaded, state: state,
@@ -258,6 +274,12 @@ struct SetupPracticeTests {
         await studio.receiveTranscript("Teste", refine: true, gemma: gemma, language: language)
         #expect(studio.raw == "Teste" && studio.enhanced.isEmpty && !studio.showEnhanced)
         #expect(studio.message?.contains("original") == true)
+        studio.discard()
+        gemma.fail = false
+        let long = Array(repeating: "Teste", count: 750).joined(separator: " ")
+        await studio.receiveTranscript(long, refine: true, gemma: gemma, language: language)
+        #expect(studio.raw == long && studio.enhanced.isEmpty && !studio.showEnhanced)
+        #expect(studio.message?.contains(WritingLimit.incompleteOutput.advice) == true)
     }
 }
 #endif

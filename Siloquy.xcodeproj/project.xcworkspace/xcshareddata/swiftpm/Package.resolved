@@ -1,5 +1,5 @@
 {
-  "originHash" : "1c675299597d8fe7b89db3af31647b9301935b18ab288dab0be5f7dcb7e0172a",
+  "originHash" : "8028ae4a03819e0b72da669a105e0cadb864ffc09dc6de9bb9a3e13c841cc1db",
   "pins" : [
     {
       "identity" : "fluidaudio",
@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/google-ai-edge/LiteRT-LM",
       "state" : {
-        "revision" : "5e58e9a0aef7abf7091207a8b1d1063a1c800f08",
-        "version" : "0.17.1"
+        "revision" : "a38b9962f8f24a65b23d2d870770e43d7da2c8f6",
+        "version" : "0.21.0"
       }
     },
     {

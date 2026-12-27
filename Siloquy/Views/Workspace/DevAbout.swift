@@ -2,6 +2,10 @@
 import SwiftUI
 
 struct DevAbout: View {
+    @EnvironmentObject private var fluid: FluidAudioModelManager
+    @EnvironmentObject private var ai: AIService
+    @State private var showModels = false
+
     static let releases = URL(string: "https://github.com/vmlrodrigues/Siloquy/releases/latest")!
     private var version: String? {
         guard let marketing = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else {
@@ -18,14 +22,12 @@ struct DevAbout: View {
               build == prefix + String(beta) else { return marketing }
         return "\(marketing) Beta \(beta)"
     }
-    private static let icon = Bundle.main.url(forResource: "AppIcon-Dev", withExtension: "icns")
-        .flatMap { NSImage(contentsOf: $0) } ?? NSApp.applicationIconImage
 
     var body: some View {
         ScrollView {
             VStack(spacing: 22) {
                 VStack(spacing: 6) {
-                    if let icon = Self.icon {
+                    if let icon = AppDelegate.waveformIcon ?? NSApp.applicationIconImage {
                         Image(nsImage: icon)
                             .resizable()
                             .interpolation(.high)
@@ -52,11 +54,17 @@ struct DevAbout: View {
                 Divider()
                 HStack(spacing: 24) {
                     Link("Source code", destination: URL(string: "https://github.com/vmlrodrigues/Siloquy")!)
-                    Button("Contact", action: EmailSupport.openSupportEmail).buttonStyle(.link)
+                    Button("Contact support", action: EmailSupport.openSupportEmail).buttonStyle(.link)
+                }
+                DisclosureGroup("Parakeet and Gemma revisions", isExpanded: $showModels) {
+                    if showModels {
+                        InstalledModelList(fluid: fluid, gemma: ai.gemmaService)
+                            .padding(.top, 8)
+                    }
                 }
                 DisclosureGroup("Credits and licence") {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Based on [VoiceInk](https://github.com/Beingpax/VoiceInk) by Prakash Joshi Pax.")
+                        Text("Thanks to Prakash Joshi Pax for making [VoiceInk](https://github.com/Beingpax/VoiceInk) open source and giving Siloquy its start.")
                         Text("You can modify and redistribute Siloquy under the [GNU GPL v3](https://github.com/vmlrodrigues/Siloquy/blob/main/LICENSE). It comes without warranty.")
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

@@ -12,6 +12,23 @@ class WindowManager: NSObject {
     private let logger = Logger(subsystem: "com.victorrodrigues.siloquy", category: "WindowManager")
     private weak var mainWindow: NSWindow?
     private var didApplyInitialPlacement = false
+    #if SILOQUY_REDESIGN
+    let workspaceRequests = WorkspaceRequests()
+
+    func requestDestination(_ destination: String) {
+        workspaceRequests.request(destination) {
+            NotificationCenter.default.post(name: .navigateToDestination, object: nil,
+                                            userInfo: ["destination": destination])
+        }
+    }
+
+    @discardableResult
+    func showMainWindow(at destination: String) -> NSWindow? {
+        requestDestination(destination)
+        NSApp.setActivationPolicy(.regular)
+        return showMainWindow()
+    }
+    #endif
     /// Set when the app was launched as a login item: configureWindow then keeps the
     /// auto-created main window hidden (no Dock icon) so the app starts in the background.
     /// Cleared the moment the window is shown explicitly (showMainWindow).

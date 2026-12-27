@@ -24,11 +24,23 @@ struct DevOutputMenu: View {
     @EnvironmentObject private var ai: AIService
     @ObservedObject private var languages = DictationLanguageManager.shared
 
+    private var writingToolsTitle: String {
+        let title = "Manage writing tools"
+        let gemma = ai.gemmaService
+        guard engine.recordingState == .idle, !gemma.needsSetup else { return title }
+        if gemma.isUpdatingModel { return title + " · Updating Gemma" }
+        guard gemma.updateAvailable, gemma.engineState != .initializing else { return title }
+        if case .error = gemma.downloadStates[GemmaService.e4b.id] { return title + " · Update failed" }
+        return title + " · Update available"
+    }
+
     var body: some View {
         let state = engine.recordingState
         let choices = DevOutputChoices(service.allPrompts)
         let selected = service.output(for: state)
-        let name = selected?.devActionTitle ?? "Original"
+        let unavailable = state == .recording && selected != nil && ai.gemmaService.needsSetup
+        let name = unavailable ? (selected?.isTranslation == true ? "Translation needs Gemma" : "Refinement needs Gemma")
+                               : selected?.devActionTitle ?? "Original"
         let title = state == .idle ? "Default output" : "This dictation"
         Menu {
             outputRow(nil, selected: selected, state: state)
@@ -44,10 +56,10 @@ struct DevOutputMenu: View {
                 if choices.translations.isEmpty {
                     Button("Add a language to translate…", action: openLanguages)
                 }
-                Button("Manage writing tools…", action: manageWritingTools)
+                Button(writingToolsTitle + "…", action: manageWritingTools)
             }
         } label: {
-            let current = selected?.flagIcon.map { "\($0)  \(name)" } ?? name
+            let current = unavailable ? name : selected?.flagIcon.map { "\($0)  \(name)" } ?? name
             if inMenuBar {
                 Text("\(title) · \(current.count > 30 ? String(current.prefix(29)) + "…" : current)")
             } else {
@@ -62,6 +74,7 @@ struct DevOutputMenu: View {
         if !inMenuBar {
             Button("Manage writing tools", action: manageWritingTools)
                 .buttonStyle(.link)
+                .fixedSize(horizontal: false, vertical: true)
             DevOutputHint(gemma: ai.gemmaService, language: languages.current, output: selected,
                           alternate: state == .idle ? service.activePrompt : service.livePrompt,
                           state: state)
@@ -102,7 +115,10 @@ private struct DevOutputHint: View {
     }
 
     private var description: String {
-        if case .downloading = gemma.downloadStates[GemmaService.e4b.id] {
+        if state == .recording && output?.isTranslation == true && gemma.needsSetup {
+            return "Choose Original to use your own words. Otherwise, nothing will be pasted automatically."
+        }
+        if !gemma.isUpdatingModel, case .downloading = gemma.downloadStates[GemmaService.e4b.id] {
             return "Gemma is downloading. You can keep dictating with Original."
         }
         if !gemma.isModelDownloaded {

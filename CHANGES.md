@@ -7,6 +7,29 @@ Changes made to this fork relative to upstream [VoiceInk](https://github.com/Bei
 
 ---
 
+### 1.0.0
+
+#### A simpler Siloquy
+- **Speak freely.** Tap Right Command to dictate, or hold it while you talk.
+  The new recorder shows your words as you go. (#115, #121, #122)
+- **Wrong window?** Click in the right one and press **⇧⌘R**. No need to
+  give the same speech twice. Change it in Settings → Keyboard shortcuts. (#92)
+- **Your words, your call.** Keep the original, refine it or translate it.
+  With Gemma ready, tap Option while speaking to switch. Choose a default
+  for each language on Home. (#91)
+- **Easier setup.** Choose automatic paste or manual copy, try a sentence
+  and find the guide in Help, even offline. If shortcuts stay off after
+  approval, you can restart Siloquy straight from Home. (#112, #113, #116, #119)
+
+#### If you’re upgrading
+- **Fewer settings.** Power Mode, Assistant, custom prompts, spoken triggers
+  and screen capture have retired. Your saved dictations stay in History.
+  Check the upgrade summary for anything that needs attention. (#82, #99, #104, #117)
+- **Model updates are optional.** Review the download size before updating
+  Gemma or Parakeet. Your mobile data plan can breathe again.
+
+---
+
 ### 0.18.0 — 2026-11-27
 
 #### Added

@@ -8,8 +8,13 @@ class FluidAudioTranscriptionService: TranscriptionService {
     private var asrManager: AsrManager?
     private var vadManager: VadManager?
     private var activeVersion: AsrModelVersion?
+    #if SILOQUY_REDESIGN
+    private var activeRevision: String?
+    private let revisionCache = ParakeetModelCache<AsrModels>()
+    #else
     private var cachedModels: AsrModels?
     private var loadingTask: (version: AsrModelVersion, task: Task<AsrModels, Error>)?
+    #endif
     private let logger = Logger(subsystem: "com.victorrodrigues.siloquy", category: "FluidAudioTranscriptionService")
 
     private func version(for model: any TranscriptionModel) -> AsrModelVersion {
@@ -38,9 +43,12 @@ class FluidAudioTranscriptionService: TranscriptionService {
     }
 
     private func ensureModelsLoaded(for version: AsrModelVersion) async throws {
-        if asrManager != nil, activeVersion == version {
-            return
-        }
+        #if SILOQUY_REDESIGN
+        let revision = FluidAudioModelManager.activeRevision(for: version)
+        if asrManager != nil, activeVersion == version, activeRevision == revision { return }
+        #else
+        if asrManager != nil, activeVersion == version { return }
+        #endif
 
         // Clean up existing manager but preserve cachedModels for reuse
         await asrManager?.cleanup()
@@ -52,12 +60,33 @@ class FluidAudioTranscriptionService: TranscriptionService {
 
         let manager = AsrManager(config: .default)
         try await manager.loadModels(models)
+        #if SILOQUY_REDESIGN
+        // A background warmup can straddle activation or rollback.
+        guard revision == FluidAudioModelManager.activeRevision(for: version) else {
+            await manager.cleanup()
+            try Task.checkCancellation()
+            return try await ensureModelsLoaded(for: version)
+        }
+        activeRevision = revision
+        #endif
         self.asrManager = manager
         self.activeVersion = version
     }
 
     // Returns cached models or loads from disk; deduplicates concurrent loads
     func getOrLoadModels(for version: AsrModelVersion) async throws -> AsrModels {
+        #if SILOQUY_REDESIGN
+        do {
+            return try await revisionCache.models(for: version, revision: {
+                FluidAudioModelManager.activeRevision(for: version)
+            }) {
+                try await FluidAudioModelManager.loadModels(for: version)
+            }
+        } catch {
+            await DictationLanguageManager.shared.parakeet?.reportLoadFailure(error, for: version)
+            throw error
+        }
+        #else
         if let cached = cachedModels, cached.version == version {
             return cached
         }
@@ -68,14 +97,7 @@ class FluidAudioTranscriptionService: TranscriptionService {
         }
 
         let task = Task {
-            do {
-                return try await FluidAudioModelManager.loadModels(for: version)
-            } catch {
-                #if SILOQUY_REDESIGN
-                await DictationLanguageManager.shared.parakeet?.reportLoadFailure(error, for: version)
-                #endif
-                throw error
-            }
+            try await FluidAudioModelManager.loadModels(for: version)
         }
         loadingTask = (version, task)
 
@@ -94,6 +116,7 @@ class FluidAudioTranscriptionService: TranscriptionService {
             }
             throw error
         }
+        #endif
     }
 
     func loadModel(for model: FluidAudioModel) async throws {
@@ -198,3 +221,43 @@ class FluidAudioTranscriptionService: TranscriptionService {
     }
 
 }
+
+#if SILOQUY_REDESIGN
+/// Streaming and background warmup share a load. Serialize cache decisions
+/// with activation, while Core ML work runs off the main actor.
+@MainActor
+final class ParakeetModelCache<Model: Sendable> {
+    private struct Key: Equatable {
+        let version: AsrModelVersion
+        let revision: String?
+    }
+
+    private var cached: (key: Key, model: Model)?
+    private var loading: (key: Key, id: UUID, task: Task<Model, Error>)?
+
+    nonisolated init() {}
+
+    func models(for version: AsrModelVersion, revision: () -> String?,
+                load: @escaping @Sendable () async throws -> Model) async throws -> Model {
+        while true {
+            let key = Key(version: version, revision: revision())
+            if cached?.key == key, let cached { return cached.model }
+            if loading?.key != key {
+                loading = (key, UUID(), Task { try await load() })
+            }
+            guard let request = loading else { continue }
+            let result = await request.task.result
+            let ownsLoad = loading?.id == request.id
+            if ownsLoad { loading = nil }
+            // Discard both models and failures from a superseded load.
+            guard key.revision == revision() else {
+                try Task.checkCancellation()
+                continue
+            }
+            let model = try result.get()
+            if ownsLoad { cached = (key, model) }
+            return model
+        }
+    }
+}
+#endif

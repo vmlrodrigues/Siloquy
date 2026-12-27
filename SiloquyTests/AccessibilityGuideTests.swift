@@ -136,25 +136,121 @@ struct AccessibilityGuideTests {
     }
 
     #if SILOQUY_REDESIGN
-    @Test func approvalCanSettleAfterLeavingSetupWithoutReopeningTheApp() async {
+    @Test func freshSetupOffersRestartBeforeTheFirstRetryOnlyIfNeeded() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let hints = DevShortcutHints(access: missing, defaults: defaults)
+        hints.update(access: pending, listenerActive: false, suspended: true) {
+            Issue.record("Setup owns the keyboard")
+        }
+        #expect(!hints.canRestart)
+        #expect(hints.recovery == nil)
+
+        defaults.set(true, forKey: SetupProgress.completionKey)
+        hints.update(access: pending, listenerActive: false) { Issue.record("Stale retry") }
+        let task = try #require(hints.recovery)
+        #expect(hints.canRestart)
+        #expect(!hints.needsPermissionReview)
+        #expect(!hints.available)
+
+        // The listener may need a second attempt after keystrokes become available.
+        hints.update(access: granted, listenerActive: false) { Issue.record("Stale listener retry") }
+        #expect(hints.canRestart)
+        #expect(task.isCancelled)
+        let listener = try #require(hints.recovery)
+        hints.update(access: granted, listenerActive: true)
+        await listener.value
+        #expect(listener.isCancelled)
+        #expect(!hints.canRestart)
+        #expect(hints.available)
+    }
+
+    @Test func approvalCanSettleAfterLeavingSetupWithoutReopeningTheApp() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         for result in [granted, limited, missing, pending] {
+            let hints = DevShortcutHints(access: pending, defaults: defaults, delays: [.zero, .zero, .zero])
             var checks = 0
-            var refreshes = 0
-            await ShortcutRecovery.waitForKeyboardAccess(delays: [.zero, .zero, .zero], read: {
+            hints.update(access: pending, listenerActive: false) {
                 checks += 1
-                return checks == 1 ? pending : result
-            }, refresh: { refreshes += 1 })
+                let access = checks == 1 ? self.pending : result
+                hints.update(access: access, listenerActive: access.allowed)
+            }
+            #expect(hints.problem == .keystrokes)
+            #expect(hints.homeTitle == "Shortcuts unavailable.")
+            #expect(hints.canRestart)
+            await hints.recovery?.value
             #expect(checks == (result == pending ? 3 : 2))
-            #expect(refreshes == (result == pending ? 0 : 1))
+            #expect(hints.canRestart == (result == pending))
+            #expect(hints.available == result.allowed)
+            #expect(hints.recovery == nil)
         }
-        let check = Task {
-            await ShortcutRecovery.waitForKeyboardAccess(delays: [.seconds(1)], read: {
-                Issue.record("A suspended listener should stop checking")
-                return self.granted
-            }, refresh: { Issue.record("Unexpected refresh after cancellation") })
+    }
+
+    @Test func activationDoesNotPostponeRecoveryOrRestartAfterALateGrant() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let hints = DevShortcutHints(access: pending, defaults: defaults, delays: [.zero, .zero])
+        var checks = 0
+        for problem in [pending, granted] {
+            hints.update(access: problem, listenerActive: false) {
+                checks += 1
+                hints.update(access: problem, listenerActive: false) { Issue.record("Nested retry") }
+            }
+            #expect(hints.problem == (problem.allowed ? .listener : .keystrokes))
+            #expect(hints.canRestart)
+            #expect(hints.homeTitle == "Shortcuts unavailable.")
+            await hints.recovery?.value
+            #expect(hints.canRestart)
+            hints.update(access: problem, listenerActive: false) { Issue.record("Restarted the clock") }
+            #expect(hints.canRestart)
+            #expect(hints.recovery == nil)
         }
-        check.cancel()
-        await check.value
+        #expect(checks == 4)
+        hints.update(access: granted, listenerActive: true)
+        #expect(hints.available)
+        #expect(hints.problem == nil)
+        #expect(!hints.canRestart)
+        #expect(hints.homeTitle == "Ready to dictate.")
+    }
+
+    @Test func suspendingOrClearingARecordingShortcutCancelsListenerRecovery() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let hints = DevShortcutHints(access: granted, defaults: defaults, delays: [.seconds(1)])
+        for suspended in [true, false] {
+            hints.update(access: granted, listenerActive: false) { Issue.record("Retried while suspended") }
+            let task = try #require(hints.recovery)
+            hints.update(access: granted, listenerActive: false, configured: suspended, suspended: suspended)
+            await task.value
+            #expect(task.isCancelled)
+            #expect(!hints.canRestart)
+            #expect(hints.problem == nil)
+            #expect(hints.homeTitle == "Ready to dictate.")
+        }
+    }
+
+    @Test func diagnosticsRespectTheOSAndDoNotInferPermissionFromAnotherListener() {
+        for pane in [DictationAccess.Pane.deviceControl, .accessibility] {
+            let older = DictationAccess(pane: pane, trusted: true, canPost: nil)
+            let status = ShortcutDiagnostics(access: older, listenerActive: false, preflight: { false })
+            #expect(status.allApps == "Not applicable")
+            #expect(!status.canPost)
+            #expect(!status.listenerActive)
+            #expect(older.allowed)
+        }
+        for value in [missing, limited, pending, granted] {
+            let status = ShortcutDiagnostics(access: value, listenerActive: false) {
+                Issue.record("Use the preflight that determined readiness")
+                return true
+            }
+            #expect(status.canPost == value.canPost)
+            #expect(status.allApps == (value == pending ? "Yes" : "Unknown"))
+        }
     }
 
     @Test func menuBarDistinguishesRevocationFromChoosingManualCopy() throws {
@@ -172,8 +268,10 @@ struct AccessibilityGuideTests {
         #expect(SetupProgress.isComplete(in: defaults))
         let login = DevShortcutHints(access: missing, defaults: defaults)
         #expect(login.needsAccessReview)
+        #expect(login.homeTitle == "Shortcuts unavailable.")
         login.keepManualCopy()
         #expect(!login.needsAccessReview)
+        #expect(login.homeTitle == "Ready to dictate.")
         let relaunched = DevShortcutHints(access: limited, defaults: defaults)
         #expect(!relaunched.needsAccessReview)
         relaunched.update(access: granted, listenerActive: true)
@@ -186,6 +284,12 @@ struct AccessibilityGuideTests {
         defaults.removeObject(forKey: SetupProgress.stepKey)
         relaunched.update(access: .init(pane: .deviceControl, trusted: false, canPost: nil), listenerActive: false)
         #expect(!relaunched.needsAccessReview)
+        #expect(relaunched.needsPermissionReview)
+        #expect(relaunched.homeTitle == "Shortcuts unavailable.")
+        #expect(!relaunched.canRestart)
+        SetupProgress.Readiness.setManualCopy(true, in: defaults)
+        relaunched.update(access: relaunched.access, listenerActive: false)
+        #expect(relaunched.homeTitle == "Ready to dictate.")
     }
 
     @Test func shortcutHintsRequireBothPermissionAndAnActiveListener() throws {
@@ -200,6 +304,7 @@ struct AccessibilityGuideTests {
                 if access.approved { #expect(!hints.needsAccessReview) }
                 let usable = access == granted && active
                 #expect(hints.available == usable)
+                #expect(hints.canRestart == (access.approved && !usable))
                 #expect(hints.label(for: .toggleEnhancement) == configured)
                 #expect(hints.availableLabel(for: .toggleEnhancement) == (usable ? configured : nil))
                 if !usable {
@@ -718,6 +823,17 @@ struct AccessibilityGuideTests {
         #expect(AccessibilityGuide.placement(for: screen, screens: [screen], size: size) == nil)
         #expect(AccessibilityGuide.placement(for: left, screens: [screen], size: size) == nil)
         #expect(AccessibilityGuide.placement(for: window, screens: [], size: size) == nil)
+    }
+
+    @Test func scrollingTheOverrideListKeepsTheGuideUntilAClickOrGrant() {
+        let events = AccessibilityGuide.dismissalEvents
+        #expect(!events.contains(.scrollWheel))
+        #expect(events.contains([.leftMouseDown, .rightMouseDown, .otherMouseDown]))
+        var session = AccessibilityGuide.Session()
+        #expect(session.update(elapsed: .zero, granted: false, window: anchor) == .show(window))
+        if events.contains(.scrollWheel) { session.end() }
+        #expect(session.update(elapsed: .seconds(15), granted: false, window: anchor) == .show(window))
+        #expect(session.update(elapsed: .seconds(16), granted: true, window: anchor) == .granted)
     }
 
     @Test func changingAppsNeverBringsTheGuideBackOverAnotherPermission() {

@@ -34,8 +34,8 @@ struct DevOfflinePreparation: View {
                             Text("Preparing…")
                         } else if !item.requiresDownload {
                             Text("Ready to verify on this Mac")
-                        } else if item.estimatedBytes > 0 {
-                            Text("About \(item.estimatedBytes >> 20) MB to download")
+                        } else if let size = item.downloadSize {
+                            Text("About \(size) to download")
                         } else {
                             Text("Download from Apple")
                         }

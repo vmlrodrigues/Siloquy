@@ -2,6 +2,25 @@
 import SwiftUI
 import SwiftData
 
+struct HistoryTranscriptText: View {
+    let text: String
+
+    var body: some View {
+        let content = Text(verbatim: text)
+            .textSelection(.enabled)
+            .lineSpacing(3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        ViewThatFits(in: .vertical) {
+            content.fixedSize(horizontal: false, vertical: true)
+            ScrollView { content }.frame(height: 280)
+        }
+        .frame(maxHeight: 280, alignment: .topLeading)
+        // A grouped Form can stretch short text after measuring the row,
+        // pushing playback controls outside the card.
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 /// Text actions remain available after the recording has been cleaned up.
 /// Each expansion starts on the same version shown in the collapsed preview.
 struct DevHistoryDetail: View {
@@ -72,15 +91,7 @@ struct DevHistoryDetail: View {
                 Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
             }
             if let text = showingRaw ? raw : enhanced {
-                let content = Text(verbatim: text)
-                    .textSelection(.enabled)
-                    .lineSpacing(3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                ViewThatFits(in: .vertical) {
-                    content.fixedSize(horizontal: false, vertical: true)
-                    ScrollView { content }.frame(height: 280)
-                }
-                .frame(maxHeight: 280, alignment: .topLeading)
+                HistoryTranscriptText(text: text)
             } else if transcription.historyStatus == .failed {
                 Text(verbatim: transcription.text).foregroundStyle(.secondary)
             }

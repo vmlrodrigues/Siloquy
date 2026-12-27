@@ -21,6 +21,14 @@ SUBCOMMAND="${1:-deploy}"
 DRY_RUN=false
 [[ "$SUBCOMMAND" == "--dry-run" ]] && { SUBCOMMAND="deploy"; DRY_RUN=true; }
 
+if [[ "$SUBCOMMAND" == "deploy" ]]; then
+  files=$(python3 "$SCRIPT_DIR/check_docs.py" --files)
+  if $DRY_RUN; then
+    printf 'Dry run. Upload order\n%s\n' "$files"
+    exit 0
+  fi
+fi
+
 # ── Load .env ──────────────────────────────────────────────────────────────
 if [[ ! -f "$ENV_FILE" ]]; then
   echo "error: $ENV_FILE not found." >&2
@@ -46,29 +54,16 @@ REMOTE_BASE="${WEBDAV_URL%/}/${WEBDAV_REMOTE_PATH#/}"  # server root + remote su
 # ── Subcommands ────────────────────────────────────────────────────────────
 
 cmd_deploy() {
-  echo "Deploying: $DOCS_DIR → $REMOTE_BASE"
-  $DRY_RUN && echo "(dry run — no files will be uploaded)"
-  echo ""
+  echo "Uploading the reviewed website..."
+  while IFS= read -r relative; do
+    echo "  ↑ $relative"
+    curl --silent --fail --show-error --max-time 60 \
+      --user "$WEBDAV_USER:$WEBDAV_PASS" \
+      --upload-file "$DOCS_DIR/$relative" \
+      "${REMOTE_BASE%/}/$relative"
+  done <<< "$files"
 
-  find "$DOCS_DIR" -type f | sort | while IFS= read -r file; do
-    relative="${file#"$DOCS_DIR"/}"
-    remote="$REMOTE_BASE/$relative"
-
-    if $DRY_RUN; then
-      echo "  would upload: $relative"
-    else
-      echo "  ↑ $relative"
-      if ! curl --silent --fail --show-error \
-        --user "$WEBDAV_USER:$WEBDAV_PASS" \
-        --upload-file "$file" \
-        "$remote"; then
-        echo "  warning: failed to upload $relative"
-      fi
-    fi
-  done
-
-  echo ""
-  echo "Done."
+  python3 "$SCRIPT_DIR/check_docs.py" --live
 }
 
 cmd_mount() {

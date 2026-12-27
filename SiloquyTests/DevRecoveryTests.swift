@@ -72,9 +72,13 @@ struct DevRecoveryTests {
     @Test func e4bDownloadMatchesTestedRevision() {
         // #107. Metadata from the published file, independent of the service defaults.
         let model = GemmaService.e4b
-        #expect(model.downloadURL.absoluteString == "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/f254b5ba6e36f7d89cc7892e268e9877bc20f0a0/gemma-4-E4B-it.litertlm")
-        #expect(model.fileSizeBytes == 3_659_530_240)
-        #expect(model.downloadSHA256 == "0b2a8980ce155fd97673d8e820b4d29d9c7d99b8fa6806f425d969b145bd52e0")
+        #expect(model.downloadURL.absoluteString == "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/b36a48015f01c40eb6f973fc4dd3b7e67d1f734e/gemma-4-E4B-it.litertlm")
+        #expect(model.fileSizeBytes == 3_486_040_064)
+        #expect(model.downloadSHA256 == "5fe10535721076d52470ace26f54952b1648fbbaf5e56f707e5432a74dc5bd1d")
+        #expect(model.previousVersions.contains {
+            $0.bytes == 3_659_530_240 &&
+            $0.sha256 == "0b2a8980ce155fd97673d8e820b4d29d9c7d99b8fa6806f425d969b145bd52e0"
+        })
     }
 
     @Test func repairChecksDownloadsBeforeReplacingOnlyTheDevCopy() async throws {
@@ -153,19 +157,35 @@ struct DevRecoveryTests {
         func cancel() {}
     }
 
+    /// Exercise the real filtering, validation and error mapping without a model.
+    private final class StubGemma: AIService {
+        var reply: Result<String, GemmaError>?
+        var requests = 0
+
+        override func enhanceWithGemma(text: String, systemPrompt: String, timeout: TimeInterval) async throws -> String {
+            requests += 1
+            return try #require(reply).get()
+        }
+    }
+
     private final class Writing: AIEnhancementService {
         enum Outcome { case unavailable, failure, success, raw }
         var outcome = Outcome.unavailable
         var duringEnhancement: (() throws -> Void)?
         var input: String?
         var receivedPrompt: CustomPrompt?
-        override var isConfigured: Bool { outcome != .unavailable }
+        private var useStub: Bool { (getAIService() as? StubGemma)?.reply != nil }
+        override var isConfigured: Bool { useStub || outcome != .unavailable }
         override func enhance(_ text: String, transcriptionLanguageCode: String?, prompt: CustomPrompt?,
                               sourceLanguage: DictationLanguage?) async throws -> (String, TimeInterval, String?) {
             #expect(sourceLanguage == .english)
             input = text
             receivedPrompt = prompt
             try duringEnhancement?()
+            if useStub {
+                return try await super.enhance(text, transcriptionLanguageCode: transcriptionLanguageCode,
+                                               prompt: prompt, sourceLanguage: sourceLanguage)
+            }
             guard outcome == .success else { throw EnhancementError.timeout }
             return ("Testord", 0.5, prompt?.title)
         }
@@ -181,6 +201,7 @@ struct DevRecoveryTests {
         let directory: URL
         let container: ModelContainer
         var context: ModelContext { container.mainContext }
+        let gemma: StubGemma
         let service: Writing
         let pipeline: TranscriptionPipeline
 
@@ -209,8 +230,8 @@ struct DevRecoveryTests {
                 container = try Self.store(ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
             }
             let context = container.mainContext
-            let ai = AIService(defaults: defaults, modelDirectory: directory, automaticallyInitialize: false)
-            service = Writing(aiService: ai, modelContext: context, defaults: defaults, languages: session)
+            gemma = StubGemma(defaults: defaults, modelDirectory: directory, automaticallyInitialize: false)
+            service = Writing(aiService: gemma, modelContext: context, defaults: defaults, languages: session)
             let registry = TranscriptionServiceRegistry(modelProvider: session, modelsDirectory: directory, modelContext: context)
             pipeline = TranscriptionPipeline(modelContext: context, serviceRegistry: registry, enhancementService: service)
         }
@@ -218,6 +239,115 @@ struct DevRecoveryTests {
         func finish() {
             withExtendedLifetime(container) { defaults.removePersistentDomain(forName: suite) }
             try? FileManager.default.removeItem(at: directory)
+        }
+    }
+
+    @Test func severeOmissionsRequireALongSourceAndBothLengthSignals() throws {
+        let words = String(repeating: "inventory ", count: 750)
+        #expect(throws: WritingLimit.incompleteOutput) {
+            try WritingLimit.checkCompleteness(of: String(repeating: "inventory ", count: 20), against: words)
+        }
+        // Short dictations, ordinary edits and translations with long compound
+        // words or shorter spellings must not be mistaken for a missing ending.
+        try WritingLimit.checkCompleteness(of: "Yes.", against: "Well, I mean, yes, that's right.")
+        try WritingLimit.checkCompleteness(of: String(repeating: "inventory ", count: 550), against: words)
+        try WritingLimit.checkCompleteness(of: String(repeating: "Bestandsaufnahme ", count: 150), against: words)
+        try WritingLimit.checkCompleteness(of: String(repeating: "ja ", count: 200), against: words)
+    }
+
+    @Test(arguments: [WritingLimit.contextLimit, .incompleteOutput], [true, false])
+    func longDictationsKeepTheOriginalAndExplainTheFailure(limit: WritingLimit, translate: Bool) async throws {
+        let test = try Scenario()
+        defer { test.finish() }
+        let words = (1...168).map { "Section \($0) has five boxes of supplies on the shelf." }.joined(separator: " ")
+        test.session.transcription = words
+        let short = words.split(separator: " ").prefix(270).joined(separator: " ")
+        // Filtering must run before the length check.
+        test.gemma.reply = limit == .contextLimit ? .failure(.contextLimit) : .success("<think>\(words)</think>\(short)")
+        let swedish = try #require(DictationLanguage.named("sv-SE"))
+        let action = translate ? CustomPrompt.translation(to: swedish) : PredefinedPrompts.refinePrompt()
+        test.service.selectOutput(action, for: .recording)
+        let item = Transcription(text: "", duration: 1)
+        item.dictationLanguageID = test.session.current.id
+        test.context.insert(item)
+        var recovery: TranslationRecovery?
+        var pasted = [String]()
+        var notices = [TranscriptionPipeline.DeliveryNotice]()
+        test.pipeline.deliver = { text, _ in
+            pasted.append(text.trimmingCharacters(in: .whitespacesAndNewlines))
+            return .commandPosted
+        }
+        test.pipeline.recoverTranslation = { sample, _, saved in
+            #expect(saved === item)
+            recovery = sample
+        }
+        test.pipeline.reportDelivery = { notices.append($0) }
+        await test.pipeline.run(transcription: item, audioURL: test.directory.appendingPathComponent("synthetic.wav"),
+                                model: try #require(TranscriptionModelRegistry.appModels.first), session: test.session,
+                                onStateChange: { _ in }, shouldCancel: { false }, onCancel: {}, onDismiss: {})
+        let verification = ModelContext(test.container)
+        let saved = try #require(verification.fetch(FetchDescriptor<Transcription>()).first)
+        #expect(saved.historyRawText == item.text)
+        #expect(item.text.contains("168"))
+        #expect(saved.enhancedText == nil && saved.promptName == nil)
+        #expect(limit.localizedDescription.contains("shorter sections"))
+        if translate {
+            #expect(pasted.isEmpty && notices.isEmpty)
+            let offer = try #require(recovery)
+            #expect(offer.original == item.text)
+            #expect(offer.limit == limit)
+            let result = await offer.retryTranslation(using: test.service, item: item, expected: item.historyVersion)
+            #expect(result == .limited(limit))
+        } else {
+            #expect(recovery == nil)
+            #expect(pasted == [item.text])
+            #expect(notices == [.warning("Kept your original wording. \(limit.advice)")])
+        }
+        #expect(test.gemma.requests == 1)
+    }
+
+    @Test func retryAndHistoryLeaveTheLastGoodVersionIntactAfterALengthError() async throws {
+        let test = try Scenario()
+        defer { test.finish() }
+        let item = Transcription(text: "Original words", duration: 1, enhancedText: "Previous", transcriptionStatus: .completed)
+        let swedish = try #require(DictationLanguage.named("sv-SE"))
+        let action = CustomPrompt.translation(to: swedish)
+        item.recordDictation(source: .english, action: action)
+        test.context.insert(item)
+        try test.context.save()
+        let expected = item.historyVersion
+        let recovery = try #require(TranslationRecovery(requested: true, original: item.text, input: item.text,
+                                                        action: action, sourceLanguage: .english, languageCode: "en"))
+        test.gemma.reply = .failure(.contextLimit)
+        let result = await recovery.retryTranslation(using: test.service, item: item, expected: expected)
+        #expect(result == .limited(.contextLimit))
+        #expect(item.historyVersion == expected)
+        let request = AudioTranscriptionService.RetryRequest(original: item, current: .english, choices: [action], fallback: nil)
+        let retry = Transcription(text: item.text, duration: 1)
+        let accepted = try await request.applyOutput(to: retry, text: item.text, languageCode: "en",
+                                                     choice: .requested, using: test.service) { reason in
+            #expect(reason == .limited(.contextLimit))
+            return .raw
+        }
+        #expect(accepted && retry.recordedOutput == "raw")
+        #expect(retry.enhancedText == nil && retry.text == item.text)
+        #expect(item.historyVersion == expected)
+    }
+
+    @Test func longFileTranslationKeepsAnExplicitlyLabelledOriginal() throws {
+        let test = try Scenario()
+        defer { test.finish() }
+        let action = CustomPrompt.translation(to: try #require(DictationLanguage.named("sv-SE")))
+        for policy in [DevRetentionPolicy.keep, .history(minutes: 0)] {
+            let item = Transcription(text: "Original", duration: 1)
+            item.recordDictation(source: .english, action: action)
+            let result = try AudioTranscriptionManager.finishFile(
+                item, policy: policy, in: test.context, writingLimit: .incompleteOutput
+            )
+            #expect(result.writingWarning?.contains("Original only") == true)
+            #expect(result.writingWarning?.contains("shorter sections") == true)
+            #expect(result.enhancedText == nil && result.historyText == item.text)
+            #expect((result.historyID != nil) == (policy == .keep))
         }
     }
 
@@ -407,6 +537,53 @@ struct DevRecoveryTests {
         }
     }
 
+    @Test(arguments: ["menu", "shortcut", "toggle", "failedEngine"])
+    func unavailableTranslationDuringRecordingProtectsTheOriginal(_ path: String) async throws {
+        let test = try Scenario()
+        defer { test.finish() }
+        let action = CustomPrompt.translation(to: try #require(DictationLanguage.named("pt-PT")))
+        let service = test.service
+        if path == "toggle" { service.selectOutput(action, for: .idle) }
+        service.selectOutput(nil, for: .idle)
+        service.applyPerDictationEnhancementDefault()
+        if path == "failedEngine" {
+            service.outcome = .success
+            service.writingModel.engineState = .error("unreadable")
+        }
+        switch path {
+        case "toggle": service.isEnhancementEnabled.toggle()
+        case "shortcut": service.chooseLivePrompt(action)
+        default: service.selectOutput(action, for: .recording)
+        }
+        #expect(service.translationUnavailable)
+        #expect(service.output(for: .idle) == nil)
+        let selected = try #require(service.output(for: .recording))
+        #expect(selected == action)
+        #expect(EmberOutput(source: .english, prompt: selected, needsSetup: service.writingModel.needsSetup)
+            .warning?.contains("Translation needs Gemma") == true)
+        var pasted = [String]()
+        var recoveries = [TranslationRecovery]()
+        test.pipeline.deliver = { text, _ in pasted.append(text); return .commandPosted }
+        test.pipeline.recoverTranslation = { recovery, _, _ in recoveries.append(recovery) }
+        let model = try #require(TranscriptionModelRegistry.appModels.first)
+        func stop() async {
+            let item = Transcription(text: "", duration: 1)
+            item.dictationLanguageID = test.session.current.id
+            await test.pipeline.run(transcription: item, audioURL: test.directory.appendingPathComponent("sample.wav"),
+                model: model, session: test.session, onStateChange: { _ in }, shouldCancel: { false },
+                onCancel: {}, onDismiss: {})
+        }
+        await stop()
+        #expect(pasted.isEmpty)
+        #expect(recoveries.map(\.action) == [action])
+        #expect(service.input == nil)
+        service.selectOutput(nil, for: .recording)
+        await stop()
+        #expect(pasted.count == 1)
+        #expect(recoveries.count == 1)
+        #expect(service.output(for: .idle) == nil)
+    }
+
     @Test(arguments: ["Hello", "Hello Grace", "Say hello"])
     func oldTriggersCannotChangeRawOrStripWordsFromRefinement(_ words: String) async throws {
         let test = try Scenario(legacyTriggerWords: ["hello"])
@@ -454,6 +631,7 @@ struct DevRecoveryTests {
         var pasted: [String] = []
         var recovery: TranslationRecovery?
         var silence = 0
+        var finishes: [DictationFinish] = []
         pipeline.deliver = { text, _ in
             pasted.append(text.trimmingCharacters(in: .whitespaces))
             return .commandPosted
@@ -462,9 +640,11 @@ struct DevRecoveryTests {
         pipeline.reportSilence = { silence += 1 }
 
         func dictate(_ item: Transcription) async {
+            finishes.removeAll()
             item.dictationLanguageID = session.current.id
             await pipeline.run(transcription: item, audioURL: directory.appendingPathComponent("synthetic.wav"),
-                               model: model, session: session, onStateChange: { _ in }, shouldCancel: { false },
+                               model: model, session: session, onFinish: { finishes.append($0) },
+                               onStateChange: { _ in }, shouldCancel: { false },
                                onCancel: {}, onDismiss: {})
         }
         for text in ["Test words", "Words test", "Hello"] {
@@ -476,6 +656,7 @@ struct DevRecoveryTests {
                 recovery = nil
                 let item = Transcription(text: "", duration: 0)
                 await dictate(item)
+                #expect(finishes == [.wordsReady])
                 #expect(item.recordedOutput == swedish.translationPromptID.uuidString)
                 if outcome == .success {
                     #expect(pasted == ["Testord"])
@@ -499,6 +680,7 @@ struct DevRecoveryTests {
                 try context.save()
             }
             await dictate(item)
+            #expect(finishes.isEmpty)
             #expect(pasted.isEmpty)
             #expect(recovery == nil)
         }
@@ -508,6 +690,7 @@ struct DevRecoveryTests {
         await dictate(Transcription(text: "", duration: 0))
         #expect(pasted.isEmpty)
         #expect(silence == 1)
+        #expect(finishes == [.noWords])
     }
 
     @Test(arguments: [true, false], [true, false])
@@ -537,9 +720,12 @@ struct DevRecoveryTests {
             let item = Transcription(text: "", duration: 1)
             item.dictationLanguageID = test.session.current.id
             if keepHistory { test.context.insert(item) }
+            var finishes: [DictationFinish] = []
             await pipeline.run(transcription: item, audioURL: test.directory.appendingPathComponent("synthetic.wav"),
-                               model: model, session: test.session, onStateChange: { _ in }, shouldCancel: { false },
+                               model: model, session: test.session, onFinish: { finishes.append($0) },
+                               onStateChange: { _ in }, shouldCancel: { false },
                                onCancel: {}, onDismiss: { dismissed = true })
+            #expect(finishes == [.wordsReady])
             let text = outcome == .success ? "Testord" : item.text
             #expect(delivered.trimmingCharacters(in: .whitespaces) == text)
             let warning: String?
@@ -606,6 +792,7 @@ struct DevRecoveryTests {
         var savedCopies = 0
         var recovered: [String] = []
         var failures: [String] = []
+        var finishes: [DictationFinish] = []
         var dismissed = false
         pipeline.deliver = { _, _ in
             attempts += 1
@@ -630,7 +817,8 @@ struct DevRecoveryTests {
             item.dictationLanguageID = session.current.id
             if saved { context.insert(item) }
             await pipeline.run(transcription: item, audioURL: directory.appendingPathComponent("synthetic.wav"),
-                               model: model, session: session, onStateChange: { _ in }, shouldCancel: { false },
+                               model: model, session: session, onFinish: { finishes.append($0) },
+                               onStateChange: { _ in }, shouldCancel: { false },
                                onCancel: {}, onDismiss: { dismissed = true })
             return item
         }
@@ -644,8 +832,11 @@ struct DevRecoveryTests {
         _ = await run()
         #expect(try context.fetchCount(FetchDescriptor<Transcription>()) == 0)
         _ = await run(saved: true)
+        #expect(finishes == Array(repeating: .wordsReady, count: 4))
+        finishes.removeAll()
         session.failsRecognition = true
         let failed = await run()
+        #expect(finishes.isEmpty)
         #expect(failed.historyStatus == .failed)
         #expect(failures.count == 1)
         #expect(attempts == 4)
@@ -669,7 +860,8 @@ struct DevRecoveryTests {
         }
         test.pipeline.reportDelivery = { _ in Issue.record("Recovery after cancellation") }
         await test.pipeline.run(transcription: item, audioURL: test.directory.appendingPathComponent("synthetic.wav"),
-                                model: model, session: test.session, onStateChange: { _ in }, shouldCancel: { cancelled },
+                                model: model, session: test.session, onFinish: { _ in Issue.record("Extra cue after cancellation") },
+                                onStateChange: { _ in }, shouldCancel: { cancelled },
                                 onCancel: { finished = true }, onDismiss: {})
         #expect(finished)
         #expect(item.historyStatus == .canceled)
@@ -739,7 +931,7 @@ struct DevRecoveryTests {
         let retry = Transcription(text: words, duration: 1)
         service.outcome = .success
         let saved = try await request.applyOutput(to: retry, text: words, languageCode: "en",
-                                                  choice: .requested, using: service, onFailure: { .cancel })
+                                                  choice: .requested, using: service, onFailure: { _ in .cancel })
         #expect(saved)
         #expect(service.input == words)
         #expect(retry.recordedOutput == PredefinedPrompts.defaultPromptId.uuidString)
@@ -767,13 +959,13 @@ struct DevRecoveryTests {
             }
             let item = Transcription(text: "Original", duration: 2)
             let accepted = try await request.applyOutput(to: item, text: item.text, languageCode: "en",
-                                                        choice: raw, using: nil, onFailure: { .cancel })
+                                                        choice: raw, using: nil, onFailure: { _ in .cancel })
             #expect(accepted && item.recordedOutput == "raw")
             #expect(item.historyLanguage == .english)
             service.outcome = .failure
             for choice in [AudioTranscriptionService.RetryRequest.Choice.cancel, .raw] {
                 let result = try await request.applyOutput(to: item, text: item.text, languageCode: "en",
-                                                          choice: .requested, using: service, onFailure: { choice })
+                                                          choice: .requested, using: service, onFailure: { _ in choice })
                 #expect(result == (choice == .raw))
                 #expect(item.enhancedText == nil)
                 #expect(item.text == "Original")

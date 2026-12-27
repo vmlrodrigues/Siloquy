@@ -343,7 +343,7 @@ struct OnboardingView: View {
     }
 
     private func whisperProgress(_ speech: WhisperModel) -> Double? {
-        whisper.downloadProgress[speech.name + "_coreml"] ?? whisper.downloadProgress[speech.name + "_main"]
+        whisper.downloadProgress[speech.name + "_main"]
     }
 
     #if SILOQUY_REDESIGN
@@ -384,6 +384,8 @@ struct OnboardingView: View {
         .padding(.top, 42)
         .foregroundStyle(Color.siloquyInk)
         .background(Color.siloquyPaper.ignoresSafeArea())
+        // Keep Tab and Return working as the default action moves between steps.
+        .focusEffectDisabled()
         .onAppear {
             models.refreshUsableModels()
             #if SILOQUY_REDESIGN

@@ -20,17 +20,17 @@ class TranscriptionPipeline {
     // Keep delivery separate from recognition. Tests exercise the complete
     // pipeline without touching the clipboard or showing a notification.
     var deliver: (String, () -> Bool) async -> CursorPaster.PasteResult = { text, shouldCancel in
-        let result = await CursorPaster.deliverDictation(text, shouldCancel: shouldCancel)
-        SoundManager.shared.playStopSound()
-        return result
+        await CursorPaster.deliverDictation(text, shouldCancel: shouldCancel)
     }
     enum RefinementFailure {
         case missingModel, failed
+        case limited(WritingLimit)
 
         var message: String {
             switch self {
             case .missingModel: "Kept your original wording. Download Gemma in Settings → Writing tools."
             case .failed: "Refinement failed. Kept your original wording."
+            case .limited(let limit): "Kept your original wording. \(limit.advice)"
             }
         }
     }
@@ -44,9 +44,9 @@ class TranscriptionPipeline {
     var reportDelivery: (DeliveryNotice) -> Void = { notice in
         switch notice {
         case .warning(let title):
-            NotificationManager.shared.showNotification(title: title, type: .warning, duration: 6)
+            NotificationManager.shared.showNotification(context: .recordingResult, title: title, type: .warning, duration: 6)
         case let .copy(text, title, raw):
-            CursorPaster.offerManualCopy(text, reason: title, rawFallback: raw)
+            CursorPaster.offerManualCopy(text, reason: title, rawFallback: raw, context: .recordingResult)
         case let .unsaved(text, title, raw):
             Task { @MainActor in
                 UnsavedDictation.offer(text, title: title, copyLabel: raw ? "Copy original" : "Copy")
@@ -56,23 +56,20 @@ class TranscriptionPipeline {
     var reportRecognitionFailure: (Transcription, String) -> Void = { item, message in
         let retained = item.hasRecoverableRecording && DevRetentionPolicy.current != .history(minutes: 0)
         func open(_ destination: String) {
-            _ = WindowManager.shared.showMainWindow()
-            NotificationCenter.default.post(name: .navigateToDestination, object: nil,
-                                            userInfo: ["destination": destination])
+            WindowManager.shared.showMainWindow(at: destination)
         }
         NotificationManager.shared.showNotification(
+            context: .recordingResult,
             title: message, type: .error, duration: 10,
             actionButton: ("Languages", { open(WorkspaceTab.languages.rawValue) }),
             secondaryButton: retained ? ("History", { open(ViewType.history.rawValue) }) : nil
         )
     }
     var recoverTranslation: (TranslationRecovery, AIEnhancementService, Transcription?) -> Void = { recovery, service, savedItem in
-        SoundManager.shared.playStopSound()
         recovery.offer(using: service, savedItem: savedItem)
     }
     var reportSilence: () -> Void = {
-        SoundManager.shared.playStopSound()
-        NotificationManager.shared.showNotification(title: "No speech detected. Nothing was pasted.", type: .warning)
+        NotificationManager.shared.showNotification(context: .recordingResult, title: "No speech detected. Nothing was pasted.", type: .warning)
     }
     #endif
 
@@ -93,6 +90,7 @@ class TranscriptionPipeline {
     ///   - audioURL: The recorded audio file.
     ///   - model: The transcription model to use.
     ///   - session: An active streaming session if one was prepared, otherwise nil.
+    ///   - onFinish: Reports the outcome to the recorder that owns this take.
     ///   - onStateChange: Called when the pipeline moves to a new recording state (e.g. `.enhancing`).
     ///   - shouldCancel: Returns true if the user requested cancellation.
     ///   - onCancel: Called when cancellation is detected to cancel active session state.
@@ -102,6 +100,7 @@ class TranscriptionPipeline {
         audioURL: URL,
         model: any TranscriptionModel,
         session: TranscriptionSession?,
+        onFinish: (DictationFinish) -> Void = { _ in },
         onStateChange: @escaping (RecordingState) -> Void,
         shouldCancel: () -> Bool,
         onCancel: @escaping () async -> Void,
@@ -208,11 +207,15 @@ class TranscriptionPipeline {
                 await onDismiss()
                 guard !removed, !shouldCancel() else { return }
                 saveTranscriptionAndPostCompletion()
+                onFinish(.noWords)
                 reportSilence()
                 return
             }
             let textForAI = text
             let shouldEnhance = action != nil
+            let canEnhance = action?.isTranslation == true
+                ? enhancementService?.translationUnavailable == false
+                : enhancementService?.isConfigured == true
             translationFailure = TranslationRecovery(
                 requested: shouldEnhance, original: cleanedText, input: textForAI,
                 action: action, sourceLanguage: sourceLanguage, languageCode: result.languageCode
@@ -239,9 +242,10 @@ class TranscriptionPipeline {
             let shouldEnhance = enhancementService?.isEnhancementEnabled == true && !shouldSkipEnhancement
             let action: CustomPrompt? = nil
             let textForAI = promptDetectionResult?.processedText ?? text
+            let canEnhance = enhancementService?.isConfigured == true
             #endif
 
-            if let enhancementService, shouldEnhance, enhancementService.isConfigured {
+            if let enhancementService, shouldEnhance, canEnhance {
                 if shouldCancel() { await finishCanceledTranscription(); return }
 
                 onStateChange(.enhancing)
@@ -264,7 +268,11 @@ class TranscriptionPipeline {
                 } catch {
                     #if SILOQUY_REDESIGN
                     guard !removed else { await onDismiss(); return }
-                    if translationFailure == nil { refinementFailure = .failed }
+                    if translationFailure != nil {
+                        translationFailure?.limit = error as? WritingLimit
+                    } else {
+                        refinementFailure = (error as? WritingLimit).map(RefinementFailure.limited) ?? .failed
+                    }
                     #else
                     let errorDescription = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                     transcription.enhancedText = "Enhancement failed: \(errorDescription)"
@@ -360,6 +368,7 @@ class TranscriptionPipeline {
                 if shouldCancel() { await finishCanceledTranscription(); return }
                 failedPaste = (textToPaste, pastedText, result.manualCopyReason)
             }
+            if !shouldCancel() { onFinish(.wordsReady) }
             #else
             _ = await CursorPaster.pasteAtCursorAndWaitUntilPosted(pastedText)
             SoundManager.shared.playStopSound()
@@ -391,6 +400,7 @@ class TranscriptionPipeline {
         } else if let recognitionFailure, !shouldCancel() {
             reportRecognitionFailure(transcription, recognitionFailure)
         } else if let translationFailure, let enhancementService, !shouldCancel() {
+            onFinish(.wordsReady)
             recoverTranslation(translationFailure, enhancementService, savedItem)
         }
         #else

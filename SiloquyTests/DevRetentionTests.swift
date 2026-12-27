@@ -64,6 +64,12 @@ struct DevRetentionTests {
         var duringStop: (() async -> Void)?
         var stops = 0
         var started: [URL] = []
+        var finishes: [DictationFinish] = []
+
+        override func beginDictation() {
+            super.beginDictation()
+            feedback.play = { [weak self] in self?.finishes.append($0) }
+        }
 
         override func scheduleSystemMute(afterDelayNanoseconds delay: UInt64) {}
 
@@ -80,6 +86,7 @@ struct DevRetentionTests {
             let callback = duringStop
             duringStop = nil
             await callback?()
+            feedback.audioRestored()
         }
     }
 
@@ -146,7 +153,7 @@ struct DevRetentionTests {
         let original = try await begin(first, on: engine, panel: panel)
         // #109. Re-enter the engine while the device still owns the file.
         recorder.duringStop = {
-            await panel.cancelRecording()
+            await panel.cancelRecording(.cancelShortcut)
             #expect(engine.recordingState == .busy)
             await engine.toggleRecord()
             #expect(engine.recordingState == .busy)
@@ -154,7 +161,8 @@ struct DevRetentionTests {
             #expect(FileManager.default.fileExists(atPath: original.path))
         }
         if duringStop { await engine.toggleRecord() }
-        else { await panel.cancelRecording() }
+        else { await panel.cancelRecording(.cancelShortcut) }
+        #expect(recorder.finishes == [.noWords])
         #expect(recorder.stops == 1)
         #expect(recorder.started == [original])
         #expect(first.cancelled && first.files.isEmpty)
@@ -171,6 +179,7 @@ struct DevRetentionTests {
         #expect(second.files == [next])
         #expect(!second.cancelled)
         #expect(deliveries == 1)
+        #expect(recorder.finishes == [.noWords, .wordsReady])
         #expect(engine.recordingState == .idle)
         let entries = try f.context.fetch(FetchDescriptor<Transcription>())
         if minutes == 0 {
@@ -241,6 +250,7 @@ struct DevRetentionTests {
             await handler.handleInterruption(action: .primaryRecording)
         }
         await handler.handleKeyUp(action: .primaryRecording, eventTime: 2.4, mode: .hybrid)
+        #expect(recorder.finishes.isEmpty)
         #expect(recorder.stops == 1)
         #expect(engine.recordingState == .idle)
         #expect(!panel.isMiniRecorderVisible)
@@ -356,7 +366,8 @@ struct DevRetentionTests {
         let first = Take()
         let file = try await begin(first, on: engine, panel: panel)
         first.duringRecognition = {
-            await panel.cancelRecording()
+            await panel.cancelRecording(.cancelShortcut)
+            #expect(recorder.finishes == [.noWords])
             #expect(engine.recordedFile == nil)
             #expect(engine.recordingState == .idle)
             panel.isMiniRecorderVisible = true
@@ -367,6 +378,7 @@ struct DevRetentionTests {
         await engine.toggleRecord()
         #expect(engine.recordingState == .idle)
         #expect(recorder.started == [file])
+        #expect(recorder.finishes == [.noWords])
         let entries = try f.context.fetch(FetchDescriptor<Transcription>())
         #expect(entries.count == 1)
         #expect(entries.first?.audioFileURL == file.absoluteString)

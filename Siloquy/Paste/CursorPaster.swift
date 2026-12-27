@@ -114,7 +114,7 @@ class CursorPaster {
         func failed(_ reason: String) -> PasteResult {
             guard !shouldCancel() else { return .commandNotPosted }
             guard offerCopy else { return .manualCopy(reason) }
-            offerManualCopy(text, reason: reason)
+            offerManualCopy(text, reason: reason, context: .recording)
             return .commandNotPosted
         }
         guard !shouldCancel() else { return .commandNotPosted }
@@ -205,8 +205,10 @@ class CursorPaster {
     }
 
     @MainActor
-    static func offerManualCopy(_ text: String, reason: String, rawFallback: Bool = false) {
+    static func offerManualCopy(_ text: String, reason: String, rawFallback: Bool = false,
+                                context: NotificationManager.Context = .general) {
         NotificationManager.shared.showNotification(
+            context: context,
             title: reason,
             type: rawFallback ? .warning : .info,
             duration: 10,
@@ -214,6 +216,7 @@ class CursorPaster {
                 let copied = ClipboardManager.copyToClipboard(text)
                 Task { @MainActor in
                     NotificationManager.shared.showNotification(
+                        context: context,
                         title: copied ? "Copied. Press ⌘V to paste." : "Couldn’t copy the dictation.",
                         type: copied ? .success : .error
                     )

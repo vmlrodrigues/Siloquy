@@ -6,7 +6,8 @@ final class SoundPlaybackEngine: @unchecked Sendable {
     private enum Sound {
         case start
         case stop
-        case esc
+        case noWords
+        case error
     }
 
     private let queue = DispatchQueue(label: "com.victorrodrigues.siloquy.soundPlayback", qos: .userInitiated)
@@ -14,14 +15,16 @@ final class SoundPlaybackEngine: @unchecked Sendable {
 
     private var startSound: AVAudioPlayer?
     private var stopSound: AVAudioPlayer?
-    private var escSound: AVAudioPlayer?
+    private var noWordsSound: AVAudioPlayer?
+    private var errorSound: AVAudioPlayer?
     private var customStartSound: AVAudioPlayer?
     private var customStopSound: AVAudioPlayer?
 
     func setup(
         defaultStartURL: URL?,
         defaultStopURL: URL?,
-        defaultEscURL: URL?,
+        noWordsURL: URL?,
+        errorURL: URL?,
         customStartURL: URL?,
         customStopURL: URL?
     ) {
@@ -30,7 +33,8 @@ final class SoundPlaybackEngine: @unchecked Sendable {
 
             self.startSound = self.makePlayer(from: defaultStartURL, volume: 0.4)
             self.stopSound = self.makePlayer(from: defaultStopURL, volume: 0.4)
-            self.escSound = self.makePlayer(from: defaultEscURL, volume: 0.3)
+            self.noWordsSound = self.makePlayer(from: noWordsURL, volume: 0.4)
+            self.errorSound = self.makePlayer(from: errorURL, volume: 0.3)
             self.reloadCustomSoundsOnQueue(startURL: customStartURL, stopURL: customStopURL)
         }
     }
@@ -49,8 +53,12 @@ final class SoundPlaybackEngine: @unchecked Sendable {
         play(.stop)
     }
 
-    func playEscSound() {
-        play(.esc)
+    func playNoWordsSound() {
+        play(.noWords)
+    }
+
+    func playErrorSound() {
+        play(.error)
     }
 
     private func reloadCustomSoundsOnQueue(startURL: URL?, stopURL: URL?) {
@@ -75,10 +83,22 @@ final class SoundPlaybackEngine: @unchecked Sendable {
                 player = self.customStartSound ?? self.startSound
             case .stop:
                 player = self.customStopSound ?? self.stopSound
-            case .esc:
-                player = self.escSound
+            case .noWords:
+                player = self.noWordsSound
+            case .error:
+                player = self.errorSound
             }
 
+            #if SILOQUY_REDESIGN
+            // A quick restart shouldn't record the tail of the previous cue.
+            if sound == .start {
+                let finishes = [self.noWordsSound, self.stopSound, self.customStopSound]
+                for case let previous? in finishes where previous.isPlaying {
+                    previous.stop()
+                    previous.currentTime = 0
+                }
+            }
+            #endif
             player?.play()
         }
     }

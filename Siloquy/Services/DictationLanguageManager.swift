@@ -755,12 +755,14 @@ final class DictationLanguageManager: ObservableObject {
         #if SILOQUY_REDESIGN
         guard !isPreparingOffline else {
             NotificationManager.shared.showNotification(
+                context: .recording,
                 title: "Wait for offline setup to finish before switching languages.", type: .warning
             )
             return
         }
         if AudioTranscriptionManager.shared.isProcessingAudio {
             NotificationManager.shared.showNotification(
+                context: .recording,
                 title: "Finish transcribing files before switching languages.", type: .warning
             )
             return
@@ -784,6 +786,7 @@ final class DictationLanguageManager: ObservableObject {
         if let state = recorderState?.recordingState, state != .idle {
             logger.notice("Refusing switch to \(language.id, privacy: .public) — recorder is \(String(describing: state), privacy: .public)")
             NotificationManager.shared.showNotification(
+                context: .recording,
                 title: "Finish or cancel this dictation before switching to \(language.nativeName)",
                 type: .warning
             )
@@ -800,6 +803,7 @@ final class DictationLanguageManager: ObservableObject {
         guard isReady(language) else {
             logger.notice("Refusing switch to \(language.id, privacy: .public) — asset not downloaded")
             NotificationManager.shared.showNotification(
+                context: .recording,
                 title: "Download \(language.nativeName) before dictating in it",
                 type: .warning
             )

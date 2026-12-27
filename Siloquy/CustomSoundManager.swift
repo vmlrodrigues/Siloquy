@@ -13,29 +13,32 @@ class CustomSoundManager: ObservableObject {
         case sound5
         case sound6
         case sound7
+        #if SILOQUY_REDESIGN
+        case velvet = "Velvet"
+        case felt = "Felt"
+        case pebble = "Pebble"
+        case lower = "Lower"
+        case lowerReversed = "Lower Reversed"
+        #endif
 
         var id: String { rawValue }
 
         var displayName: String {
-            "Sound \(number)"
+            rawValue.replacingOccurrences(of: "sound", with: "Sound ", options: .anchored)
         }
 
         var fileExtension: String {
             switch self {
-            case .sound1, .sound2, .sound3, .sound4, .sound7:
-                return "wav"
             case .sound5, .sound6:
                 return "mp3"
+            default:
+                return "wav"
             }
         }
 
         var bundleURL: URL? {
             Bundle.main.url(forResource: rawValue, withExtension: fileExtension) ??
                 Bundle.main.url(forResource: rawValue, withExtension: fileExtension, subdirectory: "Sounds")
-        }
-
-        private var number: Int {
-            Int(rawValue.replacingOccurrences(of: "sound", with: "")) ?? 0
         }
     }
 
@@ -49,11 +52,18 @@ class CustomSoundManager: ObservableObject {
         var standardName: String { "Custom\(rawValue.capitalized)Sound" }
         var defaultBuiltInSound: BuiltInSound {
             switch self {
-            case .start:
-                return .sound1
-            case .stop:
-                return .sound2
+            #if SILOQUY_REDESIGN
+            case .start: return .velvet
+            case .stop: return .felt
+            #else
+            case .start: return .sound1
+            case .stop: return .sound2
+            #endif
             }
+        }
+
+        func savedBuiltInSound(in defaults: UserDefaults) -> BuiltInSound {
+            defaults.string(forKey: builtInSoundKey).flatMap(BuiltInSound.init(rawValue:)) ?? defaultBuiltInSound
         }
     }
 
@@ -94,21 +104,12 @@ class CustomSoundManager: ObservableObject {
     private init() {
         self.isUsingCustomStartSound = UserDefaults.standard.bool(forKey: SoundType.start.isUsingKey)
         self.isUsingCustomStopSound = UserDefaults.standard.bool(forKey: SoundType.stop.isUsingKey)
-        self.selectedStartBuiltInSound = Self.savedBuiltInSound(for: .start)
-        self.selectedStopBuiltInSound = Self.savedBuiltInSound(for: .stop)
+        self.selectedStartBuiltInSound = SoundType.start.savedBuiltInSound(in: .standard)
+        self.selectedStopBuiltInSound = SoundType.stop.savedBuiltInSound(in: .standard)
         self.customStartSoundFilename = UserDefaults.standard.string(forKey: SoundType.start.filenameKey)
         self.customStopSoundFilename = UserDefaults.standard.string(forKey: SoundType.stop.filenameKey)
 
         createCustomSoundsDirectoryIfNeeded()
-    }
-
-    private static func savedBuiltInSound(for type: SoundType) -> BuiltInSound {
-        if let rawValue = UserDefaults.standard.string(forKey: type.builtInSoundKey),
-           let sound = BuiltInSound(rawValue: rawValue) {
-            return sound
-        }
-
-        return type.defaultBuiltInSound
     }
 
     private func customSoundsDirectory() -> URL? {

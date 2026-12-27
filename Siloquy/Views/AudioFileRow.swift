@@ -5,6 +5,7 @@ struct AudioFileRow: View {
     let isExpanded: Bool
     let onToggleExpand: () -> Void
     let onRemove: () -> Void
+    let canRetry: Bool
     let onRetry: () -> Void
 
     #if SILOQUY_REDESIGN
@@ -105,8 +106,16 @@ struct AudioFileRow: View {
     @ViewBuilder
     private var completedRows: some View {
         HStack {
+            #if SILOQUY_REDESIGN
+            if item.transcription?.writingWarning != nil {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            } else {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            }
+            #else
             Image(systemName: "checkmark.circle.fill")
                 .foregroundColor(.green)
+            #endif
 
             Text(item.filename)
                 .foregroundColor(.primary)
@@ -147,6 +156,12 @@ struct AudioFileRow: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { onToggleExpand() }
+
+        #if SILOQUY_REDESIGN
+        if let warning = item.transcription?.writingWarning {
+            Text(warning).font(.callout).foregroundStyle(.secondary)
+        }
+        #endif
 
         if isExpanded, let transcription = item.transcription {
             if transcription.enhancedText != nil {
@@ -229,7 +244,9 @@ struct AudioFileRow: View {
                 Image(systemName: "arrow.counterclockwise")
             }
             .buttonStyle(.bordered)
-            .accessibilityLabel("Retry transcription")
+            .disabled(!canRetry)
+            .help("Retry this file only")
+            .accessibilityLabel("Retry transcription of \(item.filename)")
             .controlSize(.small)
         }
     }

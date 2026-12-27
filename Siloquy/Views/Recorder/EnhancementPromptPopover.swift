@@ -9,7 +9,7 @@ struct EnhancementPromptPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("This dictation only")
+            Text(enhancementService.writingModel.needsSetup ? "Writing tools need Gemma" : "This dictation only")
                 .font(.headline)
                 .padding(.horizontal, 8)
             Divider()
@@ -23,7 +23,9 @@ struct EnhancementPromptPopover: View {
             }
         }
         .padding(12)
-        .frame(width: 284, height: min(350, 91 + CGFloat(enhancementService.allPrompts.count) * 34))
+        .frame(minWidth: 284, maxWidth: 420)
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(height: min(350, 91 + CGFloat(enhancementService.allPrompts.count) * 34))
         .environment(\.colorScheme, .dark)
     }
 
@@ -33,18 +35,10 @@ struct EnhancementPromptPopover: View {
             enhancementService.selectOutput(prompt, for: .recording)
             dismiss()
         } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "checkmark").opacity(selected ? 1 : 0)
-                    .accessibilityHidden(true)
-                if let flag = prompt?.flagIcon { Text(flag).accessibilityHidden(true) }
-                Text(prompt?.devActionTitle ?? "Original").lineLimit(1)
-                Spacer()
-                if let shortcut { Text(shortcut).foregroundStyle(.secondary).fixedSize() }
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 30)
-            .background(.white.opacity(selected ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 5))
-            .contentShape(Rectangle())
+            RecorderActionLabel(title: prompt?.devActionTitle ?? "Original", flag: prompt?.flagIcon,
+                                shortcut: shortcut, selected: selected)
+                .background(.white.opacity(selected ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -96,6 +90,28 @@ struct EnhancementPromptPopover: View {
     }
     #endif
 }
+
+#if SILOQUY_REDESIGN
+struct RecorderActionLabel: View {
+    let title: String
+    let flag: String?
+    let shortcut: String?
+    let selected: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark").opacity(selected ? 1 : 0)
+                .accessibilityHidden(true)
+            if let flag { Text(flag).accessibilityHidden(true) }
+            Text(title).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if let shortcut { Text(shortcut).foregroundStyle(.secondary).fixedSize() }
+        }
+        .padding(.horizontal, 8)
+        .frame(minHeight: 30)
+    }
+}
+#endif
 
 #if !SILOQUY_REDESIGN
 // Row view for each enhancement prompt in the popover

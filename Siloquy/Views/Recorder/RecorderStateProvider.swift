@@ -4,6 +4,9 @@ import Foundation
 @MainActor
 protocol RecorderStateProvider: AnyObject {
     var recordingState: RecordingState { get }
+    #if SILOQUY_REDESIGN
+    var recorderReadout: RecorderReadout { get }
+    #endif
     var partialTranscript: String { get }
     var enhancementService: AIEnhancementService? { get }
 }

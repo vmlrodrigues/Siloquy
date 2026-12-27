@@ -304,6 +304,14 @@ struct InlineHistoryView: View {
 
     // MARK: - Empty State
 
+    private var emptyHistoryHint: String {
+        if !searchText.isEmpty { return "Try a different search term" }
+        #if SILOQUY_REDESIGN
+        if let message = cleanup.policy.immediateDeletionMessage { return message }
+        #endif
+        return "Your transcription history will appear here"
+    }
+
     private var emptyStateView: some View {
         VStack(spacing: 12) {
             Spacer()
@@ -313,7 +321,7 @@ struct InlineHistoryView: View {
             Text(searchText.isEmpty ? "No transcriptions yet" : "No results found")
                 .font(.system(size: 16, weight: .medium))
                 .foregroundColor(.secondary)
-            Text(searchText.isEmpty ? "Your transcription history will appear here" : "Try a different search term")
+            Text(emptyHistoryHint)
                 .font(.system(size: 13))
                 .foregroundColor(.secondary.opacity(0.8))
             Spacer()

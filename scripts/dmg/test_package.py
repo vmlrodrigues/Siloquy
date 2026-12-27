@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import plistlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -58,6 +59,12 @@ class PaperWaveTests(unittest.TestCase):
             flags = settings["SWIFT_ACTIVE_COMPILATION_CONDITIONS"].replace("$(inherited)", flags)
         self.assertIn("SILOQUY_REDESIGN", flags.split())
         self.assertTrue({"DEBUG", "LOCAL_BUILD", "SILOQUY_PRIVATE_BETA"}.isdisjoint(flags.split()))
+        version = settings["MARKETING_VERSION"]
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+        self.assertEqual(settings["CURRENT_PROJECT_VERSION"], version)
+        # Private builds override these in the staging copy only.
+        snapshot = (HERE.parent.parent / "VERSION").read_text().strip()
+        self.assertRegex(snapshot, rf"^{re.escape(version)}(b[1-9]\d*)?$")
         self.assertEqual(settings["ASSETCATALOG_COMPILER_APPICON_NAME"], "AppIcon-Dev")
         info = plistlib.loads((HERE.parent.parent / settings["INFOPLIST_FILE"]).read_bytes())
         self.assertEqual(info["SiloquyBuildConditions"], "$(SWIFT_ACTIVE_COMPILATION_CONDITIONS)")
@@ -113,7 +120,15 @@ class PaperWaveTests(unittest.TestCase):
         publish = plan("publish")
         self.assertNotIn("xcodebuild", publish)
         self.assertLess(publish.index("Explicit approval required"), publish.index("git push"))
-        self.assertLess(publish.index("check-publication.sh"), publish.index("update_appcast"))
+        self.assertNotIn("deploy-docs", publish)
+        live = publish.index("check_docs.py --live")
+        self.assertLess(publish.index("check-publication.sh"), live)
+        for step in ("update_appcast", "git tag", "git push", "gh release"):
+            self.assertLess(live, publish.index(step))
+        public_download = publish.index("check-download.sh")
+        self.assertLess(publish.index("gh release create"), public_download)
+        self.assertLess(public_download, publish.index("git commit"))
+        self.assertLess(publish.index("git commit"), publish.rindex("git push"))
 
     def test_gatekeeper_checks_image_and_mounted_app_and_rejects_either_failure(self):
         with tempfile.TemporaryDirectory() as tmp:

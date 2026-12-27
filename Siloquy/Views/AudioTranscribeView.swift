@@ -48,11 +48,13 @@ struct AudioTranscribeView: View {
                 dropOverlay
             }
         }
+        #if !SILOQUY_REDESIGN
         .onReceive(NotificationCenter.default.publisher(for: .openFileForTranscription)) { notification in
             if let url = notification.userInfo?["url"] as? URL {
                 transcriptionManager.addToQueue(urls: [url])
             }
         }
+        #endif
         .onChange(of: transcriptionManager.lastCompletedItemId) { _, newId in
             if let newId {
                 withAnimation(.easeInOut(duration: 0.3)) {
@@ -165,6 +167,7 @@ struct AudioTranscribeView: View {
             #endif
             Divider()
 
+            let canRetry = canStart
             Form {
                 ForEach(transcriptionManager.queue) { item in
                     Section {
@@ -182,11 +185,10 @@ struct AudioTranscribeView: View {
                                     if expandedItemId == item.id { expandedItemId = nil }
                                 }
                             },
+                            canRetry: canRetry,
                             onRetry: {
-                                transcriptionManager.retryItem(id: item.id)
-                                if !transcriptionManager.isProcessingQueue {
-                                    transcriptionManager.startProcessing(modelContext: modelContext, engine: engine)
-                                }
+                                transcriptionManager.startProcessing(modelContext: modelContext, engine: engine,
+                                                                     retrying: item.id)
                             }
                         )
                     }
@@ -205,6 +207,15 @@ struct AudioTranscribeView: View {
     }
 
     // MARK: - Top Bar
+
+    private var canStart: Bool {
+        #if SILOQUY_REDESIGN
+        return !transcriptionManager.isProcessingAudio && engine.recordingState == .idle
+            && !languages.isPreparingOffline && requiredSetup == nil
+        #else
+        return !transcriptionManager.isProcessingQueue
+        #endif
+    }
 
     #if SILOQUY_REDESIGN
     private func clearList() {
@@ -277,8 +288,7 @@ struct AudioTranscribeView: View {
                         transcriptionManager.startProcessing(modelContext: modelContext, engine: engine)
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(requiredSetup != nil || engine.recordingState != .idle ||
-                              transcriptionManager.isRetrying || languages.isPreparingOffline)
+                    .disabled(!canStart)
                 }
             }
         }

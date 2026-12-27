@@ -106,7 +106,7 @@ struct MetricsContent: View {
                 GeometryReader { geometry in
                     ScrollView {
                         VStack(spacing: 24) {
-                            if !access.allowed && access.pane.supportsDrag {
+                            if Self.shouldOfferAccess(access, defaults: .standard) {
                                 accessibilityPermissionCallout
                             }
 
@@ -205,6 +205,13 @@ struct MetricsContent: View {
         }
     }
 
+    static func shouldOfferAccess(_ access: DictationAccess, defaults: UserDefaults) -> Bool {
+        #if SILOQUY_REDESIGN
+        guard !SetupProgress.Readiness.choseManualCopy(in: defaults) else { return false }
+        #endif
+        return !access.allowed && access.pane.supportsDrag
+    }
+
     private var accessibilityPermissionCallout: some View {
         PermissionCard(
             icon: "hand.raised",
@@ -255,7 +262,7 @@ struct MetricsContent: View {
         GeometryReader { geometry in
             ScrollView {
                 VStack(spacing: 24) {
-                    if !access.allowed && access.pane.supportsDrag {
+                    if Self.shouldOfferAccess(access, defaults: .standard) {
                         accessibilityPermissionCallout
                     }
 

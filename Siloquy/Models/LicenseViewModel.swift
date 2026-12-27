@@ -176,7 +176,7 @@ class LicenseViewModel: ObservableObject {
         } catch {
             validationSuccess = false
             logger.error("🔑 Unexpected license error: \(error, privacy: .public)")
-            validationMessage = "An unexpected error occurred. Please try again or contact support at support@jeunj.com"
+            validationMessage = "An unexpected error occurred. Please try again or contact support at \(EmailSupport.supportEmailAddress)"
         }
         
         isValidating = false

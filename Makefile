@@ -21,7 +21,7 @@ DMG_NAME                 := Siloquy.dmg
 PACKAGE_DMG              := uv run --no-python-downloads --no-config --cache-dir .build/dmg-cache --locked --script scripts/dmg/package.py
 SPARKLE_SIGN_UPDATE      := $(RELEASE_DERIVED_DATA)/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update
 
-.PHONY: all clean whisper setup build local check healthcheck help dev run test-dev test-dev-optimized reset-onboarding reset-dev release deploy-docs
+.PHONY: all clean whisper setup build local check healthcheck help dev run test-dev test-dev-optimized reset-onboarding reset-dev release check-docs check-live-docs deploy-docs
 .PHONY: check-dmg test-dmg package-dmg beta-app beta-dmg dmg publish
 
 # Default target
@@ -128,6 +128,14 @@ local: check setup
 	fi
 
 # Run application
+.PHONY: test-parakeet
+test-parakeet:
+	@open -n "$(LOCAL_APP)" --args --test-parakeet
+
+.PHONY: preview-updates
+preview-updates:
+	@open -n "$(LOCAL_APP)" --args --preview-model-updates
+
 run:
 	@if [ -d "$(LOCAL_APP)" ]; then \
 		echo "Opening .dist/Siloquy Dev.app..."; \
@@ -284,35 +292,33 @@ publish:
 		{ echo "Explicit approval required. After review use make publish CONFIRM_VERSION=$(VERSION)"; exit 1; }
 	@bash scripts/dmg/check-publication.sh "$(RELEASE_STAGING)" "$(VERSION)" "$(DMG_NAME)"
 	@command -v gh >/dev/null 2>&1 || { echo "Publishing requires the GitHub CLI."; exit 1; }
+	@python3 tools/check_docs.py --live
 	@echo "→ Signing DMG and updating appcast..."
 	@SIG_LINE=$$("$(SPARKLE_SIGN_UPDATE)" "$(DMG_NAME)") && \
 	SIG=$$(echo "$$SIG_LINE" | awk -F'"' '{print $$2}') && \
 	LEN=$$(echo "$$SIG_LINE" | awk -F'"' '{print $$4}') && \
 	test -n "$$SIG" && test "$$LEN" -eq "$$(stat -f %z "$(DMG_NAME)")" && \
 	python3 scripts/update_appcast.py "$(VERSION)" "$$SIG" "$$LEN"
-	@git add appcast.xml
-	@git commit -m "chore: Update appcast for v$(VERSION)"
 
-	@echo "→ Tagging v$(VERSION) and pushing..."
+	@echo "→ Tagging the reviewed source and pushing..."
 	git tag "v$(VERSION)"
 	git push --atomic origin HEAD:refs/heads/main "refs/tags/v$(VERSION)"
 
 	@echo "→ Creating GitHub release v$(VERSION)..."
 	@awk -v ver="$(VERSION)" '$$1 == "###" && $$2 == ver {f=1; next} f && (/^### [0-9]/ || /^---/) {exit} f {print}' CHANGES.md > "$(RELEASE_STAGING)/notes.md"
-	gh release create "v$(VERSION)" \
+	gh release create "v$(VERSION)" --verify-tag \
 		--title "Siloquy v$(VERSION)" \
 		--notes-file "$(RELEASE_STAGING)/notes.md" \
 		"$(DMG_NAME)"
 
+	@echo "→ Checking the public installer before announcing the update..."
+	@bash scripts/dmg/check-download.sh "$(VERSION)" "$(DMG_NAME)"
+	@git add appcast.xml
+	@git commit -m "chore: Update appcast for v$(VERSION)" -- appcast.xml
+	git push origin HEAD:refs/heads/main
+
 	@echo "→ Cleaning temporary build directories..."
 	@rm -rf "$(RELEASE_DERIVED_DATA)" "$(RELEASE_STAGING)"
-
-	@echo "→ Deploying docs site..."
-	@if [ -f "$(CURDIR)/.env" ]; then \
-		bash tools/deploy-docs.sh deploy; \
-	else \
-		echo "  Skipped: .env not found (copy .env.example to .env to enable)"; \
-	fi
 
 	@echo ""
 	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -321,7 +327,13 @@ publish:
 	@echo "  https://github.com/vmlrodrigues/Siloquy/releases/tag/v$(VERSION)"
 	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
-# Deploy docs site to WebDAV
+# Website publication is independent. The app requires a verified public site.
+check-docs:
+	@python3 tools/check_docs.py
+
+check-live-docs:
+	@python3 tools/check_docs.py --live
+
 deploy-docs:
 	@[ -f "$(CURDIR)/.env" ] || { echo "Error: .env not found. Copy .env.example to .env and fill in your credentials."; exit 1; }
 	@bash tools/deploy-docs.sh deploy
@@ -345,7 +357,7 @@ help:
 	@echo "  beta-dmg           Package a signed beta and sign its DMG (APP=/path/to/Siloquy.app)"
 	@echo "  dmg                Build, sign, and notarise a DMG — publishes nothing"
 	@echo "  release            Alias for dmg. Stops after verifying the local installer"
-	@echo "  publish            Publish the approved DMG, appcast, GitHub release and website"
+	@echo "  publish            Verify the live website, then publish the reviewed app"
 	@echo "                     After explicit approval use make publish CONFIRM_VERSION=x.y.z"
 	@echo "  run                Launch the built Siloquy app"
 	@echo "  reset-onboarding   Reset the dev build's onboarding flow (re-show it)"
@@ -354,6 +366,8 @@ help:
 	@echo "  test-dev           Run headless tests in Dev"
 	@echo "  test-dev-optimized Run the same Dev tests with release optimizations"
 	@echo "  all                Run full build process (default)"
-	@echo "  deploy-docs        Upload docs/ to the configured WebDAV server"
+	@echo "  check-docs         Check links in the offline website"
+	@echo "  check-live-docs    Compare the public website with docs/"
+	@echo "  deploy-docs        Upload and verify the website before publishing the app"
 	@echo "  clean              Remove build artifacts"
 	@echo "  help               Show this help message"

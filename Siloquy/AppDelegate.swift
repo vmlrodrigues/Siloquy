@@ -17,7 +17,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var revealSuppressedWindowOnActivation = false
 
     #if SILOQUY_REDESIGN
-    weak var setupLaunch: SetupProgress.Launch?
+    // On an in-place upgrade the Dock can still have the previous bundle's
+    // artwork. Read the packaged waveform directly, as we do in About.
+    static let waveformIcon = Bundle.main.url(forResource: "AppIcon-Dev", withExtension: "icns")
+        .flatMap { NSImage(contentsOf: $0) }
 
     func applicationWillTerminate(_ notification: Notification) {
         CursorPaster.restoreBeforeQuit()
@@ -91,6 +94,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // there. Forcing .accessory at launch — while the WindowGroup opens its window
         // and flips to .regular — made macOS spawn a DUPLICATE Dock tile for the single
         // running app (menu-bar-only mode). Window-driven transitions don't churn.
+        #if SILOQUY_REDESIGN
+        if let icon = Self.waveformIcon { NSApp.applicationIconImage = icon }
+        #endif
         #if LOCAL_BUILD
         // Dev build (`make local`): badge the Dock tile so it's obvious at a glance
         // which build is running. Release builds don't compile this in.
@@ -115,24 +121,25 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    #if !SILOQUY_REDESIGN
     // Stash URL when app cold-starts to avoid spawning a new window/tab
     var pendingOpenFileURL: URL?
+    #endif
     
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let url = urls.first(where: { SupportedMedia.isSupported(url: $0) }) else {
             return
         }
         
-        NSApplication.shared.activate(ignoringOtherApps: true)
         #if SILOQUY_REDESIGN
-        // The launch window may still be checking speech. The workspace
-        // hasn't subscribed to file-open notifications yet.
-        if setupLaunch?.checking == true {
-            pendingOpenFileURL = url
-            return
+        let windows = WindowManager.shared
+        windows.workspaceRequests.openFile(url, files: .shared) {
+            NotificationCenter.default.post(name: .navigateToDestination, object: nil)
         }
-        #endif
-
+        if windows.currentMainWindow() != nil { menuBarManager?.focusMainWindow() }
+        else { NSApp.activate(ignoringOtherApps: true) }
+        #else
+        NSApplication.shared.activate(ignoringOtherApps: true)
         if WindowManager.shared.currentMainWindow() == nil {
             // Cold start: do NOT create a window here to avoid extra window/tab.
             // Defer to SwiftUI’s WindowGroup-created ContentView and let it process this later.
@@ -145,5 +152,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 NotificationCenter.default.post(name: .openFileForTranscription, object: nil, userInfo: ["url": url])
             }
         }
+        #endif
     }
 }

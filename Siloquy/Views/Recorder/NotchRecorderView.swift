@@ -2,6 +2,21 @@ import SwiftUI
 
 struct NotchRecorderView<S: RecorderStateProvider & ObservableObject>: View {
     @ObservedObject var stateProvider: S
+    #if SILOQUY_REDESIGN
+    let recorder: Recorder
+    @EnvironmentObject private var windowManager: NotchWindowManager
+
+    var body: some View {
+        if windowManager.isVisible {
+            EmberRecorder(state: stateProvider.recordingState, readout: stateProvider.recorderReadout,
+                          recorder: recorder, placement: windowManager.placement)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    windowManager.updateMessageAnchor(height: height)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+    }
+    #else
     @ObservedObject var recorder: Recorder
     @EnvironmentObject var windowManager: NotchWindowManager
     @EnvironmentObject private var enhancementService: AIEnhancementService
@@ -161,4 +176,5 @@ struct NotchRecorderView<S: RecorderStateProvider & ObservableObject>: View {
         .frame(height: displayState == .liveText ? transcriptPanelHeight : 0)
         .clipped()
     }
+    #endif
 }

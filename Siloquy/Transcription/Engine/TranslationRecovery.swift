@@ -35,6 +35,7 @@ struct TranslationRecovery {
     let action: CustomPrompt
     let sourceLanguage: DictationLanguage?
     let languageCode: String?
+    var limit: WritingLimit?
 
     init?(requested: Bool, original: String, input: String, action: CustomPrompt?,
           sourceLanguage: DictationLanguage?, languageCode: String?) {
@@ -47,39 +48,54 @@ struct TranslationRecovery {
     }
 
     @MainActor static func openSetup() {
-        _ = WindowManager.shared.showMainWindow()
-        NotificationCenter.default.post(name: .navigateToDestination, object: nil,
-                                        userInfo: ["destination": ViewType.enhancement.rawValue])
+        WindowManager.shared.showMainWindow(at: ViewType.enhancement.rawValue)
     }
 
     @MainActor
     func offer(using service: AIEnhancementService, savedItem: Transcription?) {
         let available = service.getAIService()?.gemmaService.needsSetup == false
-        let title = available ? "Translation failed. Nothing was pasted."
-            : "Translation needs Gemma. Nothing was pasted."
+        let title = limit.map { "Nothing was pasted. \($0.advice)" }
+            ?? (available ? "Translation failed. Nothing was pasted." : "Translation needs Gemma. Nothing was pasted.")
         guard let item = savedItem else {
             // The only copy must not expire in a toast. Release the recorder
             // and its working WAV before asking what to do with the words.
             Task { @MainActor in
                 UnsavedDictation.offer(original, title: title, copyLabel: "Copy original")
-                if !available { Self.openSetup() }
+                if !available && limit == nil { Self.openSetup() }
             }
             return
         }
         guard item.modelContext != nil, !item.isDeleted, item.historyRawText == original else { return }
         let expected = item.historyVersion
-        let retry: (label: String, action: () -> Void) = (available ? "Retry" : "Set up", {
-            guard available else { Self.openSetup(); return }
-            Task { @MainActor in
-                let result = await retryTranslation(using: service, item: item, expected: expected)
-                present(result, using: service, item: item)
-            }
-        })
+        let primary: (label: String, action: () -> Void)
+        if limit != nil {
+            // A second attempt would use exactly the same oversized input.
+            primary = ("Copy original", {
+                guard isCurrent(item, expected: expected) else { return }
+                let copied = ClipboardManager.copyToClipboard(original)
+                Task { @MainActor in
+                    NotificationManager.shared.showNotification(
+                        context: .recordingResult,
+                        title: copied ? "Copied. Press ⌘V to paste." : "Couldn’t copy the dictation.",
+                        type: copied ? .success : .error
+                    )
+                }
+            })
+        } else {
+            primary = (available ? "Retry" : "Set up", {
+                guard available else { Self.openSetup(); return }
+                Task { @MainActor in
+                    let result = await retryTranslation(using: service, item: item, expected: expected)
+                    present(result, using: service, item: item)
+                }
+            })
+        }
         // Keep the original in the transient notification only. In particular,
         // never fetch the latest History row, which may be unrelated or gone.
         NotificationManager.shared.showNotification(
-            title: title, type: .warning, duration: 12, actionButton: retry,
-            secondaryButton: ("Paste original", {
+            context: .recordingResult,
+            title: title, type: .warning, duration: 12, actionButton: primary,
+            secondaryButton: limit != nil && !DictationAccess.read().allowed ? nil : ("Paste original", {
                 guard isCurrent(item, expected: expected) else { return }
                 CursorPaster.pasteAtCursor(original)
             })
@@ -94,6 +110,7 @@ struct TranslationRecovery {
     enum RetryResult: Equatable {
         case saved(Transcription.HistoryVersion)
         case unsaved(String)
+        case limited(WritingLimit)
         case failed
         case cancelled
     }
@@ -107,12 +124,17 @@ struct TranslationRecovery {
         case .saved(let update):
             // Focus may have changed while Gemma ran. Require a fresh gesture.
             NotificationManager.shared.showNotification(
+                context: .recordingResult,
                 title: "Translation ready.", type: .success, duration: 12,
                 actionButton: ("Paste translation", {
                     guard isCurrent(item, expected: update), let text = update.text else { return }
                     CursorPaster.pasteAtCursor(text)
                 })
             )
+        case .limited(let reason):
+            var recovery = self
+            recovery.limit = reason
+            recovery.offer(using: service, savedItem: item)
         case .failed:
             offer(using: service, savedItem: item)
         case .cancelled:
@@ -124,6 +146,7 @@ struct TranslationRecovery {
     func retryTranslation(using service: AIEnhancementService, item: Transcription,
                           expected: Transcription.HistoryVersion) async -> RetryResult {
         guard !Task.isCancelled, isCurrent(item, expected: expected) else { return .cancelled }
+        if let limit { return .limited(limit) }
         let (translated, duration, name): (String, TimeInterval, String?)
         do {
             (translated, duration, name) = try await service.enhance(
@@ -133,6 +156,7 @@ struct TranslationRecovery {
             return .cancelled
         } catch {
             guard !Task.isCancelled, isCurrent(item, expected: expected) else { return .cancelled }
+            if let reason = error as? WritingLimit { return .limited(reason) }
             return .failed
         }
         guard !Task.isCancelled else { return .cancelled }

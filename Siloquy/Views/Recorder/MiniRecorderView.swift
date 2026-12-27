@@ -2,6 +2,19 @@ import SwiftUI
 
 struct MiniRecorderView<S: RecorderStateProvider & ObservableObject>: View {
     @ObservedObject var stateProvider: S
+    #if SILOQUY_REDESIGN
+    let recorder: Recorder
+    @EnvironmentObject private var windowManager: MiniWindowManager
+
+    var body: some View {
+        if windowManager.isVisible {
+            EmberRecorder(state: stateProvider.recordingState, readout: stateProvider.recorderReadout,
+                          recorder: recorder, placement: .floating)
+                .padding(.bottom, EmberPlacement.shadowMargin)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        }
+    }
+    #else
     @ObservedObject var recorder: Recorder
     @EnvironmentObject var windowManager: MiniWindowManager
     @EnvironmentObject private var enhancementService: AIEnhancementService
@@ -59,4 +72,5 @@ struct MiniRecorderView<S: RecorderStateProvider & ObservableObject>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
     }
+    #endif
 }

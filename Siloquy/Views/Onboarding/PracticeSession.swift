@@ -208,6 +208,9 @@ final class PracticeSession: ObservableObject {
             case .cancel, .interrupted:
                 self.clearRecording()
                 if action == .interrupted { return event }
+                #if SILOQUY_REDESIGN
+                SoundManager.shared.playFinish(.noWords)
+                #endif
             case .warn: self.showWarning("Press Escape again to discard")
             case nil: return event
             }
@@ -261,7 +264,11 @@ final class PracticeSession: ObservableObject {
                 }
                 guard !Task.isCancelled, let self else { return }
                 await self.receiveTranscript(text, refine: refine, gemma: gemma, language: language)
-                if !Task.isCancelled { self.busy = false }
+                guard !Task.isCancelled else { return }
+                #if SILOQUY_REDESIGN
+                SoundManager.shared.playFinish(self.raw.isEmpty ? .noWords : .wordsReady)
+                #endif
+                self.busy = false
             }
             return
         }
@@ -344,13 +351,23 @@ final class PracticeSession: ObservableObject {
         do {
             let text = try await gemma.enhance(source, withSystemPrompt: prompt)
             guard !Task.isCancelled else { return }
-            enhanced = AIEnhancementOutputFilter.filter(text)
+            let filtered = AIEnhancementOutputFilter.filter(text)
+            #if SILOQUY_REDESIGN
+            try WritingLimit.checkCompleteness(of: filtered, against: raw)
+            #endif
+            enhanced = filtered
             showEnhanced = !enhanced.isEmpty
             if enhanced.isEmpty { message = "No edit returned. Your original is still here." }
         } catch {
             guard !Task.isCancelled else { return }
             #if SILOQUY_REDESIGN
-            message = "Couldn’t refine the wording. Your original is still here."
+            let reason: String
+            if case GemmaError.contextLimit = error {
+                reason = WritingLimit.contextLimit.advice
+            } else {
+                reason = (error as? WritingLimit)?.advice ?? "Couldn’t refine the wording."
+            }
+            message = "\(reason) Your original is still here."
             #else
             message = "Cleanup failed. Your original is still here."
             #endif

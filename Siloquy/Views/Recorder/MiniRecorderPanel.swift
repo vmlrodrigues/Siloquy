@@ -31,6 +31,13 @@ class MiniRecorderPanel: NSPanel {
     }
     
     static func calculateWindowMetrics() -> NSRect {
+        #if SILOQUY_REDESIGN
+        let size = EmberPlacement.floating.panelSize
+        guard let visibleFrame = NSScreen.main?.visibleFrame else { return NSRect(origin: .zero, size: size) }
+        return NSRect(x: visibleFrame.midX - size.width / 2,
+                      y: visibleFrame.minY + 24 - EmberPlacement.shadowMargin,
+                      width: size.width, height: size.height)
+        #else
         guard let screen = NSScreen.main else {
             return NSRect(x: 0, y: 0, width: 300, height: 120)
         }
@@ -51,6 +58,7 @@ class MiniRecorderPanel: NSPanel {
             width: width,
             height: height
         )
+        #endif
     }
 
     func show() {
@@ -62,4 +70,4 @@ class MiniRecorderPanel: NSPanel {
     func hide(completion: @escaping () -> Void) {
         completion()
     }
-} 
+}

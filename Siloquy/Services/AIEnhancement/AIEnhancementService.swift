@@ -93,6 +93,15 @@ class AIEnhancementService: ObservableObject {
         return isEnhancementEnabled ? livePrompt : nil
     }
 
+    var writingModel: GemmaService { aiService.gemmaService }
+
+    // A requested translation must never turn into an implicit instruction
+    // to paste the source language. Keep the intent for stop-time recovery.
+    var translationUnavailable: Bool {
+        if case .error = writingModel.engineState { return true }
+        return !isConfigured
+    }
+
     /// A nil output means Raw. Keep the last action available on Left Option.
     func selectOutput(_ prompt: CustomPrompt?, for state: RecordingState) {
         if let prompt, !isAvailable(prompt) { return }
@@ -526,6 +535,7 @@ class AIEnhancementService: ObservableObject {
     func warnIfEnhancementUnavailable(requested: Bool) {
         guard !isConfigured, requested else { return }
         NotificationManager.shared.showNotification(
+            context: .recordingResult,
             title: "Kept your original wording. Download Gemma 4 E4B in Settings → Writing tools.",
             type: .warning,
             duration: 5
@@ -789,10 +799,17 @@ class AIEnhancementService: ObservableObject {
             #endif
             return AIEnhancementOutputFilter.filter(result)
         } catch {
+            #if SILOQUY_REDESIGN
+            if error is CancellationError { throw error }
+            #endif
             if let gemmaError = error as? GemmaError {
                 switch gemmaError {
                 case .timeout:
                     throw EnhancementError.timeout
+                #if SILOQUY_REDESIGN
+                case .contextLimit:
+                    throw WritingLimit.contextLimit
+                #endif
                 default:
                     throw EnhancementError.customError(gemmaError.errorDescription ?? "An unknown Gemma error occurred.")
                 }
@@ -906,6 +923,8 @@ class AIEnhancementService: ObservableObject {
         // generation three times would leave the user waiting for minutes.
         let result = try await makeRequest(text: text, transcriptionLanguageCode: transcriptionLanguageCode,
                                            prompt: action, sourceLanguage: sourceLanguage)
+        try Task.checkCancellation()
+        try WritingLimit.checkCompleteness(of: result, against: text)
         guard !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw EnhancementError.enhancementFailed
         }
@@ -1009,6 +1028,35 @@ class AIEnhancementService: ObservableObject {
     }
     #endif
 }
+
+#if SILOQUY_REDESIGN
+/// Both writing tools should preserve the content. A model can finish normally
+/// even when it has returned only the opening paragraphs of a long dictation.
+enum WritingLimit: LocalizedError, Equatable {
+    case contextLimit
+    case incompleteOutput
+
+    static func checkCompleteness(of result: String, against source: String) throws {
+        // Leave ordinary dictations, edits and translations alone. Require an
+        // extreme reduction in *both* measures so compound words or a change
+        // of alphabet alone can't turn a valid translation into a failure.
+        guard result.count * 4 < source.count else { return }
+        let words = WordCounter.count(in: source)
+        if words >= 600, WordCounter.count(in: result) * 4 < words {
+            throw WritingLimit.incompleteOutput
+        }
+    }
+
+    var advice: String {
+        switch self {
+        case .contextLimit: "Too long to process at once. Try shorter sections."
+        case .incompleteOutput: "The result looks incomplete. Try shorter sections."
+        }
+    }
+
+    var errorDescription: String? { advice }
+}
+#endif
 
 enum EnhancementError: Error {
     case notConfigured

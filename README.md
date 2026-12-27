@@ -1,7 +1,7 @@
 <div align="center">
-  <img src="Siloquy/Assets.xcassets/AppIcon.appiconset/256-mac.png" width="180" height="180" />
+  <img src="Siloquy/Assets.xcassets/AppIcon-Dev.appiconset/256-mac.png" width="180" height="180" />
   <h1>Siloquy</h1>
-  <p>Personal macOS dictation app — on-device speech-to-text with local AI enhancement</p>
+  <p>Dictate, refine and translate on your Mac.</p>
 
   [![License](https://img.shields.io/badge/License-GPL%20v3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
   ![Platform](https://img.shields.io/badge/platform-macOS%2014.0%2B-brightgreen)
@@ -14,44 +14,38 @@
 
 ---
 
-Siloquy is a personal fork of [VoiceInk](https://github.com/Beingpax/VoiceInk) by [Prakash Joshi Pax](https://github.com/Beingpax). It transcribes speech to text on-device using whisper.cpp / Parakeet models, then passes the result through a local AI model to clean up grammar and remove disfluencies — no cloud, no API keys.
+Siloquy is a free, open-source dictation app for Apple silicon Macs. Choose a language and Siloquy picks the speech model. Once you’ve downloaded the models you need, dictation, refinement and translation all work offline.
 
-Pre-built releases are available on the [Releases](https://github.com/vmlrodrigues/Siloquy/releases) page. Or build from source — see below.
+## Using Siloquy 1.0
 
-## Why this fork
+- **Dictate.** With automatic paste on, click in a text field. Tap **Right Command ⌘**, speak and tap again to paste. You can also hold it while speaking and release to finish.
+- **Change the wording.** With Gemma ready, tap **Option ⌥** during a recording to switch between Original and your writing tool. Press **⌘1** to refine just this dictation.
+- **Paste again.** Click in another field and press **⇧⌘R**. Siloquy uses the latest result, including any refinement or translation.
+- **Cancel.** Press **Escape** twice. To change a key, open **Settings → Keyboard shortcuts**.
 
-[VoiceInk](https://github.com/Beingpax/VoiceInk) is an excellent app — Prakash built something genuinely useful and I'd been running it daily. But I wanted AI enhancement to run entirely in-process: no cloud API, no Ollama server to spin up, just a model that loads directly into the app and runs on Metal. VoiceInk's architecture didn't support that at the time, so I decided to build it myself.
+[Keyboard shortcuts](https://siloquy.jeunj.com/guide.html#shortcuts) · [Setup](https://siloquy.jeunj.com/guide.html#setup) · [Troubleshooting](https://siloquy.jeunj.com/guide.html#help) · [Releases](https://github.com/vmlrodrigues/Siloquy/releases)
 
-That led me to [Google LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM) and quantised Gemma and Qwen3 models. The results have been better than expected — enhancement on a typical dictation session takes 2–3 seconds and the quality is solid. Siloquy is the result of that experiment.
+For help, email [siloquy@jeunj.com](mailto:siloquy@jeunj.com) or [open an issue](https://github.com/vmlrodrigues/Siloquy/issues). Include your Siloquy and macOS versions. Please keep private dictations out of reports.
 
-There's a support link in the app if you run into issues. I'm a sole developer working on this in my spare time, so I may not be able to respond to every request — bugs and pull requests via GitHub are more likely to get attention.
+## Why I built it
 
-A big thank you to [Prakash Joshi Pax](https://github.com/Beingpax) for building VoiceInk and open-sourcing it under GPL. Without that foundation, none of this would exist.
+I used [VoiceInk](https://github.com/Beingpax/VoiceInk) every day. I wanted to tidy up a dictated sentence on the Mac itself, even when I was offline. Siloquy runs Gemma 4 E4B inside the app with [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM). You can leave that download out if you just want dictation.
+
+Thanks to [Prakash Joshi Pax](https://github.com/Beingpax) for making VoiceInk open source and giving Siloquy its start.
 
 ## The name
 
 **Siloquy** = *silicon* + *soliloquy* (with a nod to *silo*)
 
-A speech you deliver to yourself, processed on local silicon, never leaving your machine. Triple meaning:
+The name has three meanings.
 
 - **Silicon** — the hardware doing the work, entirely on-device
-- **Soliloquy** — a speech addressed to no one else; what dictation really is
-- **Silo** — data that stays contained, never shared with a cloud
+- **Soliloquy** — a speech you give to yourself
+- **Silo** — your speech is processed on your Mac
 
 Pronounced **SIL-oh-kwee** — like *soliloquy* with the *so-* swapped for *sil-*, landing the stress on the first syllable.
 
-The logo concept: a single speech bubble drawn in circuit-board traces, floating in negative space.
-
-## What's different from upstream VoiceInk
-
-- App renamed to **Siloquy**, new icon, new bundle ID (`com.victorrodrigues.siloquy`)
-- In-app purchase requirement removed — app is fully unlocked (source licence remains GPL v3)
-- Sparkle auto-update and all payment/affiliate links removed
-- Attribution UI updated to credit original developer
-- Local on-device AI enhancement via [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM) — runs in-process via Metal, no API key or server required
-- English variant setting (Australian / British / Canadian / American) in the enhancement gear panel
-
-See [CHANGES.md](CHANGES.md) for the full diff from upstream.
+See [CHANGES.md](CHANGES.md) for the release history.
 
 ## Building from source
 
@@ -66,15 +60,15 @@ make local   # Builds .dist/Siloquy Dev.app
 make run     # Opens the signed Dev app
 ```
 
-The Dev build uses an Apple Development signature and a separate bundle identifier, settings and history. Tap **Right Option** to start and stop, or hold it to talk. **Left Option** switches between Original and your current writing tool during a recording. Press Escape twice to cancel. Customise shortcuts in **Settings → Keyboard shortcuts**.
+The Dev build uses an Apple Development signature and a separate bundle identifier, settings and history. Tap **Right Option** to start and stop, or hold it to talk. **Left Option** switches between Original and your current writing tool during a recording. Both builds use **⇧⌘R** to paste the last result. Run one at a time when testing global shortcuts. Press Escape twice to cancel. Customise shortcuts in **Settings → Keyboard shortcuts**.
 
-First launch walks through **Welcome → Permissions → Language → Try it**. Use **Settings → Permissions → Set up dictation** to run the guide again. The test recording uses the Mac’s default microphone and stays out of History. Normal dictation uses your saved microphone preference. The private beta defaults to **Right Command** for dictation and **either Option key** to switch output. Custom bindings take priority.
+First launch walks through **Welcome → Permissions → Language → Try it**. Use **Settings → Permissions → Set up dictation** to run the guide again. The test recording uses the Mac’s default microphone and stays out of History. Normal dictation uses your saved microphone preference. The distribution build defaults to **Right Command** for dictation and **either Option key** to switch output. Custom bindings take priority.
 
 Fresh installs use the Notch recorder, hide the Dock icon when the window closes and leave extra text formatting off. Replaying setup and upgrading preserve your preferences.
 
 Choosing **Finish later** leaves file transcription available. When the microphone or speech model still needs setup, choose **Continue setup** on Home. To dictate without granting control of other apps, choose **Continue with manual copy**, start and stop dictation from the menu bar, then choose **Copy**.
 
-Allow the microphone first. On macOS 27.3 and later, choose **Review the steps…** under **Automatic paste** to preview the macOS prompts. Press Return to open System Settings or Escape to go back. The guide closes when Settings opens. Once Siloquy detects the new permission, setup continues to Language. If access is still pending, **Check again** stays the default. Choose **Continue setup while checking** to wait for a grant while choosing a language, or **Continue with manual copy** to skip automatic paste. You can revisit the guide in **Settings → Permissions**.
+Allow the microphone first. On macOS 27.3 and later, choose **Review the steps…** under **Automatic paste** to preview the macOS prompts. Press Return to open System Settings or Escape to go back. The preview closes when Settings opens. Once Siloquy detects the new permission, setup continues to Language. If access is still pending, **Check again** stays the default. Choose **Continue setup while checking** to wait for a grant while choosing a language, or **Continue with manual copy** to skip automatic paste. You can revisit the guide in **Settings → Permissions**.
 
 On earlier versions, choose **Open System Settings** next to the keyboard icon. The pane under **System Settings → Privacy & Security** depends on the running Mac.
 
@@ -84,13 +78,13 @@ On earlier versions, choose **Open System Settings** next to the keyboard icon. 
 | 27.0 through 27.2.x | Device Control and Data Access | Drag the app from the guide or use **+**, then turn it on. |
 | 27.3 and later | System & App Protection Override | Click **+** and select **Siloquy Dev** under **Recently Requested**. If it’s missing, use **Choose App…**. |
 
-**Copy path** places the location of the running app on your clipboard. In the file picker, press **⇧⌘G**, paste and press Return. The floating guide steps aside when you interact with Settings. Use **Reopen Settings with guide** to bring it back. The instructions stay available in Siloquy.
+**Copy path** places the location of the running app on your clipboard. In the file picker, press **⇧⌘G**, paste and press Return. The floating guide stays visible while you scroll the list and hides when you click in Settings. Use **Reopen Settings with guide** to bring it back. The instructions stay available in Siloquy.
 
 On 27.3, click **Override System Protections** (also called **Bypass System Protections**) for shortcuts and automatic paste across apps. Siloquy leaves those features off with **Choose Apps**. The override gives an app [broad control over your Mac](https://support.apple.com/en-us/149699). Siloquy listens for shortcuts and sends ⌘V to paste. Manual copy works without the override. Existing permissions normally [carry over on upgrade](https://developer.apple.com/news/?id=oqng0zjk).
 
-On 27.3, **Settings → Permissions → Shortcut and paste diagnostics** in Dev shows the app control check, permission to post keystrokes, and whether the global listener is active. Check dictation in a blank document outside Siloquy. The **Try it** step handles its own keys locally.
+After setup, test dictation in a blank TextEdit document. **Give it a go** handles its own keys locally. If macOS approved access but shortcuts are still off, finish any downloads and choose **Restart Siloquy** on Home or in **Settings → Permissions**. The button disappears if shortcuts start working on their own. **Shortcut and paste diagnostics** shows the app control check, permission to post keystrokes and whether the global listener is active.
 
-Wait for Gemma in **Try it** to compare **Original** and **Refined**, or select **Start using Siloquy** to let the download continue in the background. After setup, tap and release the recording shortcut, then press **⌘1** to refine just that dictation. With multiple languages, check **Settings → Keyboard shortcuts → More shortcuts** for the translation keys. See the [shortcut guide](docs/guide.html#shortcuts) for examples. Spoken trigger words no longer change the output.
+Wait for Gemma in **Give it a go** to compare **Original** and **Refined**, or select **Start using Siloquy** to let the download continue in the background. After setup, tap and release the recording shortcut, then press **⌘1** to refine just that dictation. With multiple languages, check **Settings → Keyboard shortcuts → More shortcuts** for the translation keys. See the [shortcut guide](https://siloquy.jeunj.com/guide.html#shortcuts) for examples. Spoken trigger words no longer change the output.
 
 ### Distribution build
 
@@ -107,7 +101,7 @@ make beta-dmg APP="/path/to/Siloquy.app"     # Developer ID signed beta DMG in .
 ```
 
 For a private beta, run these commands in the prepared beta source snapshot
-with a beta build number such as `0.19.0b1` in `VERSION`. Use a fresh staging
+with a beta build number such as `1.0.0b1` in `VERSION`. Use a fresh staging
 directory for each build.
 
 ```bash
@@ -117,8 +111,8 @@ make beta-dmg APP="$PWD/.build/beta-1/Siloquy.app"
 
 The beta uses Release signing with the waveform icon. Packaging checks the
 signed app against the full set of waveform sizes. A marketing version of
-`0.19.0` and a build number of `0.19.0b1` produce
-`Siloquy-0.19.0-Beta-1.dmg`. Neither command submits
+`1.0.0` and a build number of `1.0.0b1` produce
+`Siloquy-1.0.0-Beta-1.dmg`. Neither command submits
 the image to Apple for notarisation or publishes it. Use `DMG_DIR` to choose
 a different output folder. Existing images are preserved.
 
@@ -138,23 +132,38 @@ on both the DMG and the mounted app.
 
 ### Publishing a reviewed build
 
-Prepare the public guide, version and changelog before building from a clean
-`main` checkout. Review the resulting DMG. After explicit approval to push
-and publish, run `make publish CONFIRM_VERSION=x.y.z` with the reviewed version.
-The command verifies the original commit and DMG checksum, updates the
-Sparkle feed, pushes the release commit and tag, creates the GitHub release
-with `gh`, and deploys the website. It reuses the verified image.
+Prepare the guide, version and changelog before building from a clean
+`main` checkout. Review the resulting DMG. Publish the website first with
+`make deploy-docs` once approved. Check the public guide and download link.
+
+After explicit approval to push and publish the app, run
+`make publish CONFIRM_VERSION=x.y.z` with the reviewed version. It verifies
+the original commit, the DMG checksum and the live website. It pushes the
+reviewed source and tag, then creates the GitHub release with that DMG.
+Only after both public download URLs serve the expected installer size
+does it commit and push the Sparkle feed.
+
+If the installer check fails after GitHub creates the release, the old feed
+stays live. Keep the local feed and DMG. Check the published asset, then
+retry the read-only check with
+`bash scripts/dmg/check-download.sh "$(cat VERSION)" Siloquy.dmg`.
+Once verified, review and publish just the pending feed change with approval.
+Do not recreate the release.
 
 ### Docs deployment
 
-Open `docs/index.html` directly for a local preview. The site works offline.
-Include `docs/` in source snapshots for private builds. Xcode copies the
-homepage, guide, stylesheet, script and icon into the app so Dev and beta
-testers can read the matching guide before it goes live.
+Open `docs/index.html` directly for a local preview. [Using Siloquy](https://siloquy.jeunj.com/guide.html#use)
+opens on everyday shortcuts, including [how to paste again with ⇧⌘R](https://siloquy.jeunj.com/guide.html#paste-last).
+[Setup](https://siloquy.jeunj.com/guide.html#setup) has a separate view.
+Include `docs/` in private build snapshots. Xcode bundles the same pages,
+stylesheet, script and icon for offline help.
 
-`make publish` deploys the site via WebDAV at the end of the release process.
-Use `make deploy-docs` for an independent website deployment. Credentials are
-read from a `.env` file at the repo root. Copy `.env.example` to get started.
+- `make check-docs` checks local pages, links and section targets offline.
+- `make deploy-docs` uploads the reviewed files over WebDAV, homepage last,
+  then checks what [siloquy.jeunj.com](https://siloquy.jeunj.com/) actually serves.
+  Copy `.env.example` to `.env` at the repo root for deployment credentials.
+- `make check-live-docs` repeats the read-only comparison. A missing or stale
+  page or asset blocks publication of the app.
 
 ## Requirements
 
@@ -167,15 +176,15 @@ read from a `.env` file at the repo root. Copy `.env.example` to get started.
 - [VoiceInk](https://github.com/Beingpax/VoiceInk) by [Prakash Joshi Pax](https://github.com/Beingpax) — the upstream app this fork is based on
 
 ### Core Technology
-- [whisper.cpp](https://github.com/ggerganov/whisper.cpp) — high-performance inference of OpenAI's Whisper model
+- [whisper.cpp](https://github.com/ggml-org/whisper.cpp) — high-performance inference of OpenAI's Whisper model
 - [FluidAudio](https://github.com/FluidInference/FluidAudio) — Parakeet model implementation
 
 ### Dependencies
-- [KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts) — user-customizable keyboard shortcuts
+- [Sparkle](https://github.com/sparkle-project/Sparkle) — updates for the Mac app
 - [LaunchAtLogin](https://github.com/sindresorhus/LaunchAtLogin-Modern) — launch at login functionality
-- [MediaRemoteAdapter](https://github.com/ejbills/mediaremote-adapter) — media playback control during recording
+- [MediaRemoteAdapter](https://github.com/Beingpax/mediaremote-adapter) — media playback control during recording
 - [Zip](https://github.com/marmelroy/Zip) — file compression utilities
-- [SelectedTextKit](https://github.com/tisfeng/SelectedTextKit) — selected text capture
+- [LLMkit](https://github.com/Beingpax/LLMkit) — language model integration
 - [Swift Atomics](https://github.com/apple/swift-atomics) — thread-safe atomic operations
 
 ## License

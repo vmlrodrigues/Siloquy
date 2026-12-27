@@ -4,12 +4,15 @@ import SwiftUI
 
 struct DevHome: View {
     let openLanguages: () -> Void
+    let updates: [ModelUpdate]
+    let reviewUpdates: () -> Void
     let show: (ViewType) -> Void
     @EnvironmentObject private var models: TranscriptionModelManager
     @EnvironmentObject private var engine: VoiceInkEngine
     @EnvironmentObject private var recordingKeys: RecordingShortcutManager
     @EnvironmentObject private var enhancement: AIEnhancementService
     @EnvironmentObject private var ai: AIService
+    @EnvironmentObject private var fluid: FluidAudioModelManager
     @ObservedObject private var files = AudioTranscriptionManager.shared
     @ObservedObject private var devices = AudioDeviceManager.shared
     @ObservedObject private var languages = DictationLanguageManager.shared
@@ -22,10 +25,11 @@ struct DevHome: View {
         let state = languages.state(of: languages.current)
         let active = models.currentTranscriptionModel
         let ready = state.isReady && active != nil && state.selected?.name == active?.name
+        let taskTitle = currentTaskTitle(ready: ready)
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
-                    WorkspaceTitle(title(ready: ready))
+                    WorkspaceTitle(taskTitle ?? shortcuts.homeTitle)
                     guidance(ready: ready)
                         .font(.system(size: 15))
                         .lineSpacing(3)
@@ -40,6 +44,17 @@ struct DevHome: View {
                             .buttonStyle(SetupAction())
                             Button("Transcribe a file") { show(.transcribeAudio) }.buttonStyle(.link)
                         } else {
+                            if taskTitle == nil {
+                                Group {
+                                    if shortcuts.canRestart {
+                                        ShortcutRestartButton()
+                                    } else if shortcuts.needsPermissionReview {
+                                        Button("Review permissions") { show(.permissions) }
+                                    }
+                                }
+                                .buttonStyle(.link)
+                                .font(.system(size: 14, weight: .medium))
+                            }
                             Button {
                                 show(.transcribeAudio)
                             } label: {
@@ -63,6 +78,10 @@ struct DevHome: View {
                 }
             }
 
+            if !updates.isEmpty {
+                ModelUpdateLink(models: updates, phase: { $0.phase(gemma: ai.gemmaService, fluid: fluid) },
+                                review: reviewUpdates)
+            }
             Divider()
             HStack(alignment: .top, spacing: 28) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -110,17 +129,18 @@ struct DevHome: View {
             }
     }
 
-    private func title(ready: Bool) -> String {
+    private func currentTaskTitle(ready: Bool) -> String? {
         switch engine.recordingState {
         case .idle:
             if languages.isPreparingOffline { return "Preparing offline dictation…" }
             if files.isRetrying { return "Retrying recording…" }
             if files.isProcessingQueue { return files.isStopping ? "Stopping file transcription…" : "Transcribing files…" }
             guard ready, microphone == .authorized, devices.microphoneUnavailableReason == nil else { return "Finish setup." }
+            if shortcuts.canRestart { return nil }
             if let prompt = enhancement.output(for: .idle), ai.gemmaService.needsSetup {
                 return prompt.isTranslation ? "Translation needs setup." : "Writing tools need setup."
             }
-            return shortcuts.needsAccessReview ? "Manual copy is on." : "Ready to dictate."
+            return nil
         case .starting: return "Starting the mic…"
         case .recording: return "Listening…"
         case .transcribing: return "Transcribing…"
@@ -145,6 +165,13 @@ struct DevHome: View {
             Text("Finish setting up \(language.nativeName) for offline dictation on this Mac.")
         } else if let reason = devices.microphoneUnavailableReason {
             Button(reason) { show(.audioInput) }.buttonStyle(.link)
+        } else if engine.recordingState == .idle, let problem = shortcuts.problem {
+            Text(problem.explanation)
+            if problem == .keystrokes {
+                Text("Use **Start dictation** in the menu bar, then choose **Copy**.")
+            } else {
+                Text("Use **Start dictation** in the menu bar.")
+            }
         } else if engine.recordingState == .idle, enhancement.output(for: .idle) != nil, ai.gemmaService.needsSetup {
             Text("Choose Original to dictate now, or set up Gemma for this output.")
             Button("Open writing tools") { show(.enhancement) }.buttonStyle(.link)
@@ -153,12 +180,11 @@ struct DevHome: View {
                 Text("Choose Stop dictation in the menu bar, then choose Copy.")
             } else if engine.recordingState != .idle {
                 Text("Choose Copy when your text is ready.")
+            } else if shortcuts.needsPermissionReview {
+                Text("Shortcuts and automatic paste need permission in macOS.")
+                Text("Use **Start dictation** in the menu bar, then choose **Copy**.")
             } else {
-                Text("Choose **Start dictation** in the menu bar. When you finish, choose **Copy** and paste with ⌘V.")
-                if shortcuts.needsAccessReview {
-                    Button("Review automatic paste") { show(.permissions) }
-                        .buttonStyle(.link)
-                }
+                Text("Use **Start dictation** in the menu bar, then choose **Copy** and press ⌘V.")
             }
         } else if !shortcuts.available && engine.recordingState != .idle {
             Text(engine.recordingState == .recording

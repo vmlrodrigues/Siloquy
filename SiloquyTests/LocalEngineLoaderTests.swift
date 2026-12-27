@@ -1,8 +1,39 @@
 import Foundation
+import LiteRTLM
 import Testing
 @testable import Siloquy
 
 struct LocalEngineLoaderTests {
+    #if SILOQUY_REDESIGN
+    @Test func updatingWeightsAtTheSamePathKeepsOnlyTheNewCacheKey() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let staging = root.appendingPathComponent("staging")
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let installed = root.appendingPathComponent("weights")
+        let replacement = staging.appendingPathComponent("weights")
+        func cache(_ url: URL) -> URL {
+            LocalEngineLoader.cacheDirectory(root: root, modelPath: url.path, attempt: .metalMTP)
+        }
+        try Data("old".utf8).write(to: installed)
+        try Data("new".utf8).write(to: replacement)
+        let oldFile = try #require(LocalModelFile(installed))
+        let preparedCache = cache(replacement)
+        let obsolete = cache(installed)
+        #expect(obsolete != preparedCache)
+        for directory in [obsolete, preparedCache] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        try FileManager.default.removeItem(at: installed)
+        try FileManager.default.moveItem(at: replacement, to: installed)
+        LocalEngineLoader.removeCaches(for: oldFile, root: root)
+        #expect(cache(installed) == preparedCache)
+        #expect(!FileManager.default.fileExists(atPath: obsolete.path))
+        #expect(FileManager.default.fileExists(atPath: preparedCache.path))
+        #expect(try Data(contentsOf: installed) == Data("new".utf8))
+    }
+    #endif
+
     private enum Failure: Error { case unavailable }
 
     private actor CacheProbe {
@@ -140,11 +171,24 @@ struct LocalEngineLoaderTests {
             active += 1
             peak = max(peak, active)
             defer { active -= 1 }
-            // Suspend while flags would be in use by the native initializer.
+            // Simulate an actor hop during native initialisation.
             try await Task.sleep(for: .milliseconds(1))
             if cancel { throw CancellationError() }
             if failing.contains(attempt) { throw Failure.unavailable }
             return attempt.rawValue
+        }
+    }
+
+    @Test func speculativeDecodingIsLocalToTheAcceleratedAttempt() throws {
+        let path = "/models/e4b.litertlm"
+        let root = URL(fileURLWithPath: "/cache")
+        for attempt in [LocalEngineLoader.Attempt.metalMTP, .metal, .cpu] {
+            let cache = LocalEngineLoader.cacheDirectory(root: root, modelPath: path, attempt: attempt)
+            let config = try attempt.configuration(modelPath: path, cache: cache)
+            #expect(config.modelPath == path)
+            #expect(config.cacheDir == cache.path)
+            #expect(config.backend == (attempt == .cpu ? .cpu() : .gpu))
+            #expect(config.speculativeDecodingConfig?.mode == (attempt == .metalMTP ? .on : .off))
         }
     }
 

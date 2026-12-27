@@ -294,6 +294,37 @@ struct GemmaInitializationTests {
         #expect(await f.loader.calls.count == 2)
     }
 
+    @Test func responseUsesTheFinalStatusInsteadOfReturningATruncatedDraft() async throws {
+        func response(ending: String) throws -> AsyncThrowingStream<Message, Error> {
+            let final = try Conversation.jsonToMessage(ending)
+            return AsyncThrowingStream { continuation in
+                continuation.yield(Message("One", role: .model))
+                continuation.yield(Message(" sentence.", role: .model))
+                continuation.yield(final)
+                continuation.finish()
+            }
+        }
+        let complete = try response(ending: #"{"finish_reason":"stop"}"#)
+        #expect(try await GemmaService.collectResponse(complete) == "One sentence.")
+        let truncated = try response(ending: #"{"finish_reason":"max_tokens"}"#)
+        do {
+            _ = try await GemmaService.collectResponse(truncated)
+            Issue.record("A partial draft must not replace the original")
+        } catch GemmaError.contextLimit {}
+    }
+
+    @Test func contextLimitDoesNotInvalidateAWarmEngine() async throws {
+        let f = try Fixture()
+        defer { f.cleanUp() }
+        let request = Task { try await f.service.enhance("Long", withSystemPrompt: "Fix grammar") }
+        await f.loader.waitForCall(1)
+        await f.loader.finish(1)
+        await f.generator.waitForCall(1)
+        await f.generator.finish(1, result: .failure(GemmaError.contextLimit))
+        await #expect(throws: GemmaError.self) { try await request.value }
+        #expect(f.service.engineState == .ready)
+    }
+
     @Test func failureOfTheCurrentEngineStillTriggersRecovery() async throws {
         let f = try Fixture()
         defer { f.cleanUp() }

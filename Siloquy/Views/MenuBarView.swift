@@ -301,9 +301,10 @@ struct MenuBarView: View {
             
             #if SILOQUY_REDESIGN
             Menu("Help and Support") {
-                Link("Getting started", destination: SiloquyGuide.install.url)
+                Link("Getting started", destination: SiloquyGuide.setup.url)
                 Link("Keyboard shortcuts", destination: SiloquyGuide.shortcuts.url)
                 Link("Writing tools", destination: SiloquyGuide.writingTools.url)
+                Link("Troubleshooting", destination: SiloquyGuide.help.url)
                 Divider()
                 Button("Contact support", action: EmailSupport.openSupportEmail)
             }

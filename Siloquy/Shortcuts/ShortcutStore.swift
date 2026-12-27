@@ -12,6 +12,7 @@ enum DevelopmentShortcuts {
 
     static let bindings: [ShortcutAction: Shortcut] = [
         .primaryRecording: recording,
+        .pasteLastEnhancement: RecommendedSettings.pasteLastEnhancementShortcut,
         .toggleEnhancement: .modifierOnly(keyCode: UInt16(kVK_Option), modifierFlags: [.option])
     ]
     #if SILOQUY_REDESIGN
@@ -224,7 +225,7 @@ final class DevShortcutSettings {
 
     var hasOverrides: Bool { !overrides.isEmpty }
 
-    // The beta records with Right Command, so either Option key can switch
+    // The release records with Right Command, so either Option key can switch
     // output. Dev normally records with Right Option. An explicit binding,
     // including one imported from 0.18, always takes precedence.
     var outputAlternate: Shortcut? {

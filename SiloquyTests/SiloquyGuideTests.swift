@@ -8,13 +8,12 @@ struct SiloquyGuideTests {
         #expect(SetupProgress.allCases.map(\.guide) == [.install, .permissions, .languages, .practice])
     }
 
-    #if LOCAL_BUILD || SILOQUY_PRIVATE_BETA
     @Test func offlineGuideCoversEveryTopicAndShipsWithItsAssets() throws {
         let page = try #require(Bundle.main.url(forResource: "guide", withExtension: "html"))
         let html = try String(contentsOf: page, encoding: .utf8)
         let shortcuts = try #require(html.components(separatedBy: "id=\"shortcuts\"").dropFirst().first?
             .components(separatedBy: "</section>").first)
-        for key in ["⌘1", "⌘2", "⌘3", "⌘4", "⌘0", "More shortcuts", "Dictation language"] {
+        for key in ["⇧⌘R", "⇧⌘C", "⇧⌘H", "⌘1", "⌘2", "⌘3", "⌘4", "⌘0", "More shortcuts", "Dictation language"] {
             #expect(shortcuts.contains(key))
         }
         #expect(html.contains("Start using Siloquy"))
@@ -25,6 +24,14 @@ struct SiloquyGuideTests {
         #expect(html.contains("automatic paste off"))
         #expect(html.contains("doesn’t log what you type"))
         #expect(html.contains("Dock icon"))
+        let writing = try #require(html.components(separatedBy: "id=\"writing-tools\"").dropFirst().first?
+            .components(separatedBy: "</section>").first)
+        #expect(writing.contains("Settings → About Siloquy → Parakeet and Gemma revisions"))
+        #expect(writing.contains("Revision unavailable"))
+        #expect(writing.contains("Needs repair"))
+        #expect(writing.contains("If you see <strong>Check again</strong>"))
+        #expect(writing.contains("without downloading anything"))
+        #expect(writing.contains("<strong>Retry</strong> starts a new download"))
         #expect(!html.contains("Try refinement"))
         for topic in SiloquyGuide.allCases {
             #expect(topic.url.isFileURL)
@@ -32,10 +39,62 @@ struct SiloquyGuideTests {
             #expect(topic.url.fragment == topic.rawValue)
             #expect(html.contains("id=\"\(topic.rawValue)\""))
         }
-        for asset in ["index.html", "site.css", "site.js", "siloquy.svg"] {
+        for asset in ["index.html", "dictate-to-ai.html", "site.css", "site.js", "siloquy.svg"] {
             #expect(FileManager.default.fileExists(atPath: page.deletingLastPathComponent().appendingPathComponent(asset).path))
         }
     }
-    #endif
+
+    @Test func missingOfflineGuideLinksDirectlyToTheSameWebTopics() {
+        for topic in SiloquyGuide.allCases {
+            let web = topic.destination(offlinePage: nil)
+            #expect(web.absoluteString == "https://siloquy.jeunj.com/guide.html#\(topic.rawValue)")
+        }
+    }
+
+    @Test func supportLinksMatchTheContactButton() throws {
+        let mail = try #require(EmailSupport.generateSupportEmailURL())
+        #expect(mail.scheme == "mailto")
+        #expect(mail.path == "siloquy@jeunj.com")
+        let query = try #require(URLComponents(url: mail, resolvingAgainstBaseURL: false)?.queryItems)
+        let body = try #require(query.first { $0.name == "body" }?.value)
+        #expect(query.first { $0.name == "subject" }?.value == "Siloquy Support Request")
+        #expect(mail.fragment == nil)
+        #expect(body == EmailSupport.generateSupportEmailBody())
+        let version = try #require(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        let build = try #require(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
+        let app = build == version ? "Siloquy \(version)" : "Siloquy \(version) (build \(build))"
+        // Keep diagnostics opt-in. A new field in the draft requires a deliberate review.
+        #expect(body.split(whereSeparator: \.isNewline).map(String.init) == [
+            app, "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
+            "Troubleshooting", "https://siloquy.jeunj.com/guide.html#help"
+        ])
+        for name in ["index", "guide"] {
+            let page = try #require(Bundle.main.url(forResource: name, withExtension: "html"))
+            let html = try String(contentsOf: page, encoding: .utf8)
+            #expect(html.contains("href=\"mailto:\(mail.path)\""))
+        }
+    }
+
+    @Test func everydayGuideLeadsWithShortcutsAndExplainsDefaultPaste() throws {
+        let home = try #require(Bundle.main.url(forResource: "index", withExtension: "html"))
+        let landing = try String(contentsOf: home, encoding: .utf8)
+        let guide = try String(contentsOf: home.deletingLastPathComponent().appendingPathComponent("guide.html"), encoding: .utf8)
+        let shortcuts = try #require(guide.range(of: "id=\"shortcuts\""))
+        let setup = try #require(guide.range(of: "id=\"setup\""))
+        #expect(shortcuts.lowerBound < setup.lowerBound)
+        for topic in ["setup", "paste-last", "shortcuts", "writing-tools"] {
+            #expect(landing.contains("href=\"guide.html#\(topic)\""))
+            #expect(guide.contains("id=\"\(topic)\""))
+        }
+        let paste = try #require(guide.components(separatedBy: "id=\"paste-last\"").dropFirst().first?
+            .components(separatedBy: "</section>").first)
+        #expect(paste.contains(ShortcutAction.pasteLastEnhancement.displayName))
+        #expect(paste.contains(RecommendedSettings.pasteLastEnhancementShortcut.instructionLabel))
+        #expect(DevelopmentShortcuts.bindings[.pasteLastEnhancement] == RecommendedSettings.pasteLastEnhancementShortcut)
+        #expect(paste.contains("by default"))
+        #expect(!landing.contains("Assign once"))
+        #expect(!guide.contains("Assign this shortcut first"))
+        #expect(guide.contains("href=\"dictate-to-ai.html\""))
+    }
 }
 #endif

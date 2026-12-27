@@ -43,6 +43,11 @@ enum DevRetentionPolicy: Hashable, Identifiable {
         return minutes == 1 ? "1 minute" : "\(minutes) minutes"
     }
 
+    var immediateDeletionMessage: String? {
+        guard case .history(let minutes) = self, minutes <= 0 else { return nil }
+        return "Immediate deletion is on. New dictations won’t appear here."
+    }
+
     var summary: String {
         switch self {
         case .keep: "Keep text and recordings until I delete them"

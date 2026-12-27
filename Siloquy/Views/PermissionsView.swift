@@ -109,25 +109,46 @@ struct PermissionCard: View {
     }
 }
 
+#if SILOQUY_REDESIGN
+struct ShortcutDiagnostics: Equatable {
+    let access: DictationAccess
+    let listenerActive: Bool
+    let canPost: Bool
+
+    init(access: DictationAccess, listenerActive: Bool, preflight: () -> Bool = CGPreflightPostEventAccess) {
+        self.access = access
+        self.listenerActive = listenerActive
+        // Earlier versions don't use event preflight to gate permission.
+        // Only sample it for the expanded diagnostics.
+        canPost = access.canPost ?? preflight()
+    }
+
+    var allApps: String {
+        guard access.pane == .protectionOverride else { return "Not applicable" }
+        return access.allApps.map { $0 ? "Yes" : "No" } ?? "Unknown"
+    }
+}
+#endif
+
 struct PermissionsView: View {
     @State private var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
     @State private var access = DictationAccess.read()
     @StateObject private var guide = AccessibilityGuide()
     #if SILOQUY_REDESIGN
     @State private var showShortcutHelp = false
+    @State private var diagnostics: ShortcutDiagnostics?
+    @EnvironmentObject private var manager: RecordingShortcutManager
     @ObservedObject private var shortcuts = DevShortcutHints.shared
     #endif
 
     private var accessDetail: String {
+        #if SILOQUY_REDESIGN
+        if let problem = shortcuts.problem, access.approved { return problem.explanation }
+        #endif
         if access.awaitingKeystrokes { return access.detail }
         if !access.allowed && guide.settingsUnavailable {
             return "Couldn’t open Settings. Go to System Settings → Privacy & Security → \(access.pane.title)."
         }
-        #if SILOQUY_REDESIGN
-        if access.allowed && shortcuts.recording != nil && !shortcuts.available {
-            return "The recording shortcut is inactive. You can start dictation from the menu bar."
-        }
-        #endif
         return access.detail
     }
 
@@ -162,7 +183,7 @@ struct PermissionsView: View {
                 permissionRow(
                     access.pane.title, icon: "keyboard",
                     detail: accessDetail,
-                    allowed: access.approved, actionTitle: accessAction
+                    allowed: access.approved, keyboard: true, actionTitle: accessAction
                 ) {
                     guide.begin($access)
                 }
@@ -199,49 +220,57 @@ struct PermissionsView: View {
             }
             #endif
 
-            #if SILOQUY_REDESIGN && (LOCAL_BUILD || SILOQUY_PRIVATE_BETA)
-            if access.pane == .protectionOverride {
-                Section {
-                    DisclosureGroup("Shortcut and paste diagnostics") {
-                        LabeledContent("All apps", value: access.allApps.map { $0 ? "Yes" : "No" } ?? "Unknown")
-                        LabeledContent("App control reported by macOS", value: access.trusted ? "Yes" : "No")
-                        LabeledContent("Simulated keystrokes allowed", value: access.canPost == true ? "Yes" : "No")
-                        TimelineView(.periodic(from: .now, by: 1)) { _ in
-                            LabeledContent("Global shortcut listener",
-                                           value: ShortcutEventSource.app.hasActiveTap ? "Active" : "Inactive")
-                        }
+            #if SILOQUY_REDESIGN
+            Section {
+                DisclosureGroup(isExpanded: $showShortcutHelp) {
+                    if let status = diagnostics {
+                        LabeledContent("All apps", value: status.allApps)
+                        LabeledContent("App control reported by macOS", value: status.access.trusted ? "Yes" : "No")
+                        LabeledContent("Simulated keystrokes allowed", value: status.canPost ? "Yes" : "No")
+                        LabeledContent("Global shortcut listener", value: status.listenerActive ? "Active" : "Inactive")
+                        if access.allowed && access.pane != .protectionOverride { shortcutHelp }
                     }
+                } label: {
+                    Text("Shortcut and paste diagnostics")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .onTapGesture { showShortcutHelp.toggle() }
+                }
+            }
+            #else
+            if access.allowed && access.pane != .protectionOverride {
+                Section {
+                    DisclosureGroup("Shortcut not working in another app?") { shortcutHelp }
                 }
             }
             #endif
-
-            if access.allowed && access.pane != .protectionOverride {
-                Section {
-                    #if SILOQUY_REDESIGN
-                    DisclosureGroup(isExpanded: $showShortcutHelp) {
-                        shortcutHelp
-                    } label: {
-                        Text("Shortcut not working in another app?")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                            .onTapGesture { showShortcutHelp.toggle() }
-                    }
-                    #else
-                    DisclosureGroup("Shortcut not working in another app?") { shortcutHelp }
-                    #endif
-                }
-            }
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .modifier(OverrideWalkthrough(guide: guide, access: $access))
         .onAppear(perform: refresh)
+        #if SILOQUY_REDESIGN
+        .onChange(of: shortcuts.access) { _, value in access = value }
+        .onChange(of: access) { _, value in
+            if value != shortcuts.access { manager.updateShortcutStatus() }
+        }
+        .task(id: showShortcutHelp || access.awaitingKeystrokes) {
+            while (showShortcutHelp || access.awaitingKeystrokes) && !Task.isCancelled {
+                refresh()
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
+        }
+        .onChange(of: showShortcutHelp) { _, expanded in
+            if expanded { refresh() } else { diagnostics = nil }
+        }
+        #else
         .task(id: access.awaitingKeystrokes) {
             while access.awaitingKeystrokes && !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 AccessibilityGuide.update($access, with: .read())
             }
         }
+        #endif
         .onDisappear { guide.dismiss() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refresh()
@@ -249,7 +278,7 @@ struct PermissionsView: View {
     }
 
     private func permissionRow(
-        _ title: String, icon: String, detail: String, allowed: Bool,
+        _ title: String, icon: String, detail: String, allowed: Bool, keyboard: Bool = false,
         actionTitle: String, action: @escaping () -> Void
     ) -> some View {
         HStack(spacing: 14) {
@@ -264,8 +293,15 @@ struct PermissionsView: View {
             }
             Spacer()
             if allowed {
-                Label("Allowed", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                #if SILOQUY_REDESIGN
+                if keyboard, shortcuts.canRestart {
+                    ShortcutRestartButton()
+                } else {
+                    allowedLabel
+                }
+                #else
+                allowedLabel
+                #endif
             } else {
                 Button(actionTitle, action: action)
                     #if SILOQUY_REDESIGN
@@ -274,6 +310,11 @@ struct PermissionsView: View {
             }
         }
         .padding(.vertical, 8)
+    }
+
+    private var allowedLabel: some View {
+        Label("Allowed", systemImage: "checkmark.circle.fill")
+            .foregroundStyle(.green)
     }
 
     @ViewBuilder private var shortcutHelp: some View {
@@ -287,8 +328,19 @@ struct PermissionsView: View {
     }
 
     private func refresh() {
-        microphone = AVCaptureDevice.authorizationStatus(for: .audio)
-        access = .read()
+        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
+        if microphone != mic { microphone = mic }
+        let current = DictationAccess.read()
+        if current != access { access = current }
+        #if SILOQUY_REDESIGN
+        if current != shortcuts.access || (shortcuts.available && !manager.recordingListenerActive) {
+            manager.updateShortcutStatus()
+        }
+        if showShortcutHelp {
+            let status = ShortcutDiagnostics(access: current, listenerActive: manager.recordingListenerActive)
+            if diagnostics != status { diagnostics = status }
+        }
+        #endif
     }
 
     private func openSettings(_ pane: String) {

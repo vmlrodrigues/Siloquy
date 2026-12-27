@@ -69,7 +69,7 @@ class AudioTranscriptionService: ObservableObject {
         }
 
         enum Choice { case requested, raw, cancel }
-        enum Reason { case missingSettings, unavailable, failed }
+        enum Reason: Equatable { case missingSettings, unavailable, failed, limited(WritingLimit) }
 
         func initialChoice(writingReady: Bool, ask: (Reason) -> Choice) -> Choice {
             if action != nil && !writingReady { return ask(.unavailable) }
@@ -84,8 +84,12 @@ class AudioTranscriptionService: ObservableObject {
                 alert.messageText = "Retry in \(source.nativeName) with \(action?.devActionTitle ?? "Original")?"
                 alert.informativeText = "Some original settings are unavailable. This will " + effect
                 alert.addButton(withTitle: "Retry")
-            case .unavailable, .failed:
-                alert.messageText = reason == .unavailable ? "Gemma needs setup." : "Gemma couldn’t finish this retry."
+            case .unavailable, .failed, .limited:
+                if case .limited(let limit) = reason {
+                    alert.messageText = limit.advice
+                } else {
+                    alert.messageText = reason == .unavailable ? "Gemma needs setup." : "Gemma couldn’t finish this retry."
+                }
                 alert.informativeText = "Use the original words in \(source.nativeName) without refinement or translation? This will " + effect
                 alert.addButton(withTitle: reason == .unavailable ? "Retry without writing tools" : "Save original")
             }
@@ -97,11 +101,11 @@ class AudioTranscriptionService: ObservableObject {
 
         @MainActor func applyOutput(to item: Transcription, text: String, languageCode: String?,
                                     choice: Choice, using service: AIEnhancementService?,
-                                    onFailure: () -> Choice) async throws -> Bool {
+                                    onFailure: (Reason) -> Choice) async throws -> Bool {
             guard choice != .cancel else { return false }
             item.recordDictation(source: source, action: nil)
             guard choice == .requested, let action else { return true }
-            guard let service else { return onFailure() == .raw }
+            guard let service else { return onFailure(.failed) == .raw }
             do {
                 let (enhanced, time, prompt) = try await service.enhance(
                     text, transcriptionLanguageCode: languageCode, prompt: action, sourceLanguage: source
@@ -119,7 +123,7 @@ class AudioTranscriptionService: ObservableObject {
                 throw CancellationError()
             } catch {
                 try Task.checkCancellation()
-                return onFailure() == .raw
+                return onFailure((error as? WritingLimit).map(Reason.limited) ?? .failed) == .raw
             }
         }
     }
@@ -183,7 +187,7 @@ class AudioTranscriptionService: ObservableObject {
         guard stillAvailable(), try await request.applyOutput(
             to: transcription, text: text, languageCode: result.languageCode,
             choice: choice, using: enhancementService,
-            onFailure: { stillAvailable() ? request.confirm(.failed, copy: copy) : .cancel }
+            onFailure: { reason in stillAvailable() ? request.confirm(reason, copy: copy) : .cancel }
         ) else { return nil }
         // Never recreate an item the user deleted while recognition was running.
         try Task.checkCancellation()

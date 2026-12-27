@@ -40,7 +40,7 @@ class AudioTranscriptionManager: ObservableObject {
     /// results have no history ID and are never linked to another transcript.
     func refreshHistory(_ transcript: Transcription) {
         for item in queue where item.transcription?.historyID == transcript.id {
-            item.transcription = .init(transcript, saved: true)
+            item.transcription = item.transcription?.refreshed(from: transcript)
         }
     }
 
@@ -109,17 +109,21 @@ class AudioTranscriptionManager: ObservableObject {
         #endif
     }
 
-    /// Retry a failed item by resetting it to pending and re-enqueuing.
-    func retryItem(id: UUID) {
-        guard let item = queue.first(where: { $0.id == id }),
-              case .failed = item.status else { return }
-
-        item.status = .pending
+    // Snapshot only the files the user asked to process. A retry keeps its
+    // original error until the model has been checked and work actually starts.
+    func itemsForProcessing(retrying id: UUID?) -> [AudioFileQueueItem] {
+        guard !isProcessingQueue else { return [] }
+        if let id {
+            guard let item = queue.first(where: { $0.id == id }),
+                  case .failed = item.status else { return [] }
+            return [item]
+        }
+        return queue.filter { $0.status == .pending }
     }
 
-    /// Start processing pending items in the queue sequentially.
-    func startProcessing(modelContext: ModelContext, engine: VoiceInkEngine) {
-        guard !isProcessingQueue else { return }
+    func startProcessing(modelContext: ModelContext, engine: VoiceInkEngine, retrying id: UUID? = nil) {
+        let items = itemsForProcessing(retrying: id)
+        guard !items.isEmpty else { return }
         #if SILOQUY_REDESIGN
         guard engine.recordingState == .idle, !isRetrying else {
             NotificationManager.shared.showNotification(title: "Finish the current recording or retry before transcribing files.", type: .warning)
@@ -154,14 +158,15 @@ class AudioTranscriptionManager: ObservableObject {
         processingTask = Task { [weak self] in
             guard let self else { return }
 
-            while let item = self.nextPendingItem() {
+            for item in items {
                 guard !Task.isCancelled else { break }
+                guard self.queue.contains(where: { $0 === item }) else { continue }
                 #if SILOQUY_REDESIGN
                 // A long queue can outlive a system-managed Apple asset.
                 // Pin each file's verified model and code without switching Home.
                 await languages.refreshSpeechModels(for: source)
                 guard !Task.isCancelled else { break }
-                guard self.nextPendingItem()?.id == item.id else { continue }
+                guard self.queue.contains(where: { $0 === item }) else { continue }
                 let state = languages.state(of: source)
                 guard state.isReady, let selected = state.selected, let code = source.languageCode(for: selected) else {
                     NotificationManager.shared.showNotification(title: "Set up \(source.nativeName) in Languages.", type: .warning)
@@ -215,10 +220,6 @@ class AudioTranscriptionManager: ObservableObject {
 
     // MARK: - Private
 
-    private func nextPendingItem() -> AudioFileQueueItem? {
-        queue.first { if case .pending = $0.status { return true }; return false }
-    }
-
     private func processItem(_ item: AudioFileQueueItem, modelContext: ModelContext, engine: VoiceInkEngine,
                              action: CustomPrompt?, model: (any TranscriptionModel)?) async {
         #if SILOQUY_REDESIGN
@@ -226,6 +227,7 @@ class AudioTranscriptionManager: ObservableObject {
         #else
         let sourceLanguage: DictationLanguage? = nil
         #endif
+        let previousStatus = item.status
         let serviceRegistry = TranscriptionServiceRegistry(
             modelProvider: engine.whisperModelManager,
             modelsDirectory: engine.whisperModelManager.modelsDirectory,
@@ -295,6 +297,7 @@ class AudioTranscriptionManager: ObservableObject {
             guard !cleanedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw EnhancementError.customError("No speech detected.")
             }
+            var writingLimit: WritingLimit?
             let shouldEnhance = action != nil
             if action?.isTranslation == true && engine.enhancementService?.isConfigured != true {
                 throw EnhancementError.notConfigured
@@ -325,7 +328,8 @@ class AudioTranscriptionManager: ObservableObject {
                 } catch {
                     try Task.checkCancellation()
                     #if SILOQUY_REDESIGN
-                    if action?.isTranslation == true {
+                    writingLimit = error as? WritingLimit
+                    if action?.isTranslation == true && writingLimit == nil {
                         throw EnhancementError.customError("Translation failed. Retry or choose Original.")
                     }
                     let fallback: String? = nil
@@ -359,7 +363,8 @@ class AudioTranscriptionManager: ObservableObject {
             transcription.dictationLanguageID = sourceLanguage.id
             transcription.recordOutput(action)
             item.transcription = try Self.finishFile(transcription, policy: policy, in: modelContext,
-                                                     refinementRequested: shouldEnhance && action?.isTranslation != true) { message in
+                                                     refinementRequested: shouldEnhance && action?.isTranslation != true,
+                                                     writingLimit: writingLimit) { message in
                 NotificationManager.shared.showNotification(title: message, type: .warning, duration: 5)
             }
             keepRecording = !item.isTemporary
@@ -376,7 +381,8 @@ class AudioTranscriptionManager: ObservableObject {
 
         } catch {
             if Task.isCancelled {
-                item.status = .pending
+                // Stopping a retry must not enrol the failed file in the next batch.
+                item.status = previousStatus
             } else {
                 logger.error("Transcription error: \(error.localizedDescription, privacy: .public)")
                 item.status = .failed(message: error.localizedDescription)
@@ -391,12 +397,14 @@ class AudioTranscriptionManager: ObservableObject {
     /// Don't persist it briefly or leave the working copy of the audio behind.
     static func finishFile(_ transcript: Transcription, policy: DevRetentionPolicy, in context: ModelContext,
                            refinementRequested: Bool = false,
+                           writingLimit: WritingLimit? = nil,
                            warn: (String) -> Void = { _ in }) throws -> AudioFileQueueItem.Result {
         transcript.transcriptionStatus = TranscriptionStatus.completed.rawValue
-        let fallback = refinementRequested && transcript.historyEnhancedText == nil
+        let warning = writingLimit.map { "Original only. \($0.advice)" }
+            ?? (refinementRequested && transcript.historyEnhancedText == nil ? "Couldn’t refine this file." : nil)
         if case .history(let minutes) = policy, minutes <= 0 {
-            if fallback { warn("Couldn’t refine this file. Copy the original before clearing the list.") }
-            return .init(transcript, saved: false)
+            if let warning { warn("\(warning)\nCopy the original before clearing the list.") }
+            return .init(transcript, saved: false, writingWarning: warning)
         }
         context.insert(transcript)
         do {
@@ -405,8 +413,8 @@ class AudioTranscriptionManager: ObservableObject {
             context.delete(transcript)
             throw error
         }
-        let result = AudioFileQueueItem.Result(transcript, saved: true)
-        if fallback { warn("Couldn’t refine this file. Saved the original transcript to History.") }
+        let result = AudioFileQueueItem.Result(transcript, saved: true, writingWarning: warning)
+        if let warning { warn("\(warning)\nSaved the original transcript to History.") }
         NotificationCenter.default.post(name: .transcriptionCreated, object: transcript)
         NotificationCenter.default.post(name: .transcriptionCompleted, object: transcript)
         return result

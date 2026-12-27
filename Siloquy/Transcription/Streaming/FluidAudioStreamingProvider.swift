@@ -67,9 +67,7 @@ final class FluidAudioStreamingProvider: StreamingTranscriptionProvider {
 
     func sendAudioChunk(_ data: Data) async throws {
         let samples = Self.convertToFloat32(data)
-        bufferLock.lock()
-        audioBuffer.append(contentsOf: samples)
-        bufferLock.unlock()
+        bufferLock.withLock { audioBuffer.append(contentsOf: samples) }
     }
 
     func commit() async throws {
@@ -96,10 +94,10 @@ final class FluidAudioStreamingProvider: StreamingTranscriptionProvider {
         decoderLayerCount = 0
         languageHint = nil
 
-        bufferLock.lock()
-        audioBuffer = []
-        trimmedSampleCount = 0
-        bufferLock.unlock()
+        bufferLock.withLock {
+            audioBuffer = []
+            trimmedSampleCount = 0
+        }
         agreementEngine.reset()
 
         eventsContinuation?.finish()
@@ -109,34 +107,40 @@ final class FluidAudioStreamingProvider: StreamingTranscriptionProvider {
     // MARK: - Private
 
     private func startTranscriptionLoop() {
+        let config = config
         transcriptionTask = Task { [weak self] in
+            let clock = ContinuousClock()
+            var lastWork = Duration.zero
             while !Task.isCancelled {
+                let start = clock.now
+                let deadline = start + .seconds(config.transcribeIntervalSeconds)
+                var previewWork = Duration.zero
                 do {
-                    try await Task.sleep(nanoseconds: UInt64(
-                        (self?.config.transcribeIntervalSeconds ?? 1.0) * 1_000_000_000
-                    ))
+                    if let delay = config.previewDelay(after: lastWork) {
+                        try await clock.sleep(until: start + delay)
+                        let now = clock.now
+                        if !Task.isCancelled, now + delay / 2 < deadline {
+                            await self?.runTranscriptionPass(previewOnly: true)
+                            previewWork = now.duration(to: clock.now)
+                        }
+                    }
+                    // Preview time comes out of the existing sleep. Never queue
+                    // multiple decodes, even if the machine wakes up late.
+                    try await clock.sleep(until: deadline)
                 } catch {
                     break
                 }
-                guard !Task.isCancelled else { break }
-                await self?.runTranscriptionPass()
+                guard !Task.isCancelled, let self else { break }
+                let now = clock.now
+                await self.runTranscriptionPass(previewOnly: false)
+                lastWork = max(previewWork, now.duration(to: clock.now))
             }
         }
     }
 
-    private func runTranscriptionPass() async {
+    private func runTranscriptionPass(previewOnly: Bool) async {
         guard !isTranscribing else { return }
         guard let asrManager else { return }
-
-        bufferLock.lock()
-        let absoluteSampleCount = trimmedSampleCount + audioBuffer.count
-        bufferLock.unlock()
-
-        guard absoluteSampleCount - lastTranscribedSampleCount >= minNewSamples else { return }
-        guard absoluteSampleCount >= minimumAudioSamples else { return }
-
-        isTranscribing = true
-        defer { isTranscribing = false }
 
         // Seek to the start of the first unconfirmed word so it isn't clipped.
         let seekTime = agreementEngine.hypothesisStartTime > 0
@@ -144,18 +148,23 @@ final class FluidAudioStreamingProvider: StreamingTranscriptionProvider {
             : agreementEngine.confirmedEndTime
         let seekSample = max(0, Int(seekTime * sampleRate))
 
-        bufferLock.lock()
-        let bufferRelativeSeek = max(0, seekSample - trimmedSampleCount)
-        let sliceEnd = audioBuffer.count
-        guard bufferRelativeSeek < sliceEnd else {
-            bufferLock.unlock()
-            return
+        let maxSingleChunkSamples = 240_000
+        // Count exactly the samples in this snapshot even if another packet
+        // arrives during decoding. Never hold the microphone lock across ASR.
+        let snapshot = bufferLock.withLock { () -> (Int, [Float])? in
+            let count = trimmedSampleCount + audioBuffer.count
+            let start = max(0, seekSample - trimmedSampleCount)
+            guard count - lastTranscribedSampleCount >= minNewSamples, count >= minimumAudioSamples,
+                  start < audioBuffer.count,
+                  !previewOnly || audioBuffer.count - start <= maxSingleChunkSamples else { return nil }
+            return (count, Array(audioBuffer[start...]))
         }
-        var audioSlice = Array(audioBuffer[bufferRelativeSeek..<sliceEnd])
-        bufferLock.unlock()
+        guard let (absoluteSampleCount, samples) = snapshot else { return }
+        var audioSlice = samples
+        isTranscribing = true
+        defer { isTranscribing = false }
 
         // Pad with 1s trailing silence for punctuation capture
-        let maxSingleChunkSamples = 240_000
         let trailingSilenceSamples = 16_000
         if audioSlice.count + trailingSilenceSamples <= maxSingleChunkSamples {
             audioSlice += [Float](repeating: 0, count: trailingSilenceSamples)
@@ -170,11 +179,14 @@ final class FluidAudioStreamingProvider: StreamingTranscriptionProvider {
                 decoderState: &state,
                 language: languageHint
             )
-            lastTranscribedSampleCount = absoluteSampleCount
+            guard !Task.isCancelled else { return }
+            // Only normal passes consume the new-audio budget.
+            if !previewOnly { lastTranscribedSampleCount = absoluteSampleCount }
 
             guard let tokenTimings = result.tokenTimings, !tokenTimings.isEmpty else {
                 if !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    eventsContinuation?.yield(.partial(text: result.text))
+                    let prefix = agreementEngine.confirmedText
+                    eventsContinuation?.yield(.partial(text: prefix.isEmpty ? result.text : prefix + " " + result.text))
                 }
                 return
             }
@@ -182,6 +194,11 @@ final class FluidAudioStreamingProvider: StreamingTranscriptionProvider {
             let timeOffset = Double(seekSample) / sampleRate
             let words = WordAgreementEngine.mergeTokensToWords(tokenTimings, timeOffset: timeOffset)
             guard !words.isEmpty else { return }
+
+            if previewOnly {
+                eventsContinuation?.yield(.partial(text: agreementEngine.preview(words: words)))
+                return
+            }
 
             let agreementResult = agreementEngine.processTranscriptionResult(words: words, resultConfidence: result.confidence)
 
@@ -202,17 +219,17 @@ final class FluidAudioStreamingProvider: StreamingTranscriptionProvider {
             let newHypothesisStartTime = agreementEngine.hypothesisStartTime
             if newHypothesisStartTime > 0 {
                 let safeTrimPoint = max(0, Int(newHypothesisStartTime * sampleRate))
-                let samplesToTrim = safeTrimPoint - trimmedSampleCount
-                if samplesToTrim > 0 {
-                    bufferLock.lock()
+                bufferLock.withLock {
+                    let samplesToTrim = safeTrimPoint - trimmedSampleCount
+                    guard samplesToTrim > 0 else { return }
                     let actualTrim = min(samplesToTrim, audioBuffer.count)
                     audioBuffer.removeFirst(actualTrim)
                     trimmedSampleCount += actualTrim
-                    bufferLock.unlock()
                 }
             }
 
         } catch {
+            guard !Task.isCancelled else { return }
             logger.error("Transcription pass failed: \(error.localizedDescription, privacy: .public)")
             eventsContinuation?.yield(.error(error))
         }
@@ -227,14 +244,10 @@ final class FluidAudioStreamingProvider: StreamingTranscriptionProvider {
             : agreementEngine.confirmedEndTime
         let seekSample = max(0, Int(seekTime * sampleRate))
 
-        bufferLock.lock()
-        let bufferRelativeSeek = max(0, seekSample - trimmedSampleCount)
-        guard bufferRelativeSeek < audioBuffer.count else {
-            bufferLock.unlock()
-            return nil
+        var samples = bufferLock.withLock {
+            let start = max(0, seekSample - trimmedSampleCount)
+            return Array(audioBuffer.dropFirst(start))
         }
-        var samples = Array(audioBuffer[bufferRelativeSeek...])
-        bufferLock.unlock()
 
         guard samples.count >= minimumAudioSamples else { return nil }
 
@@ -253,7 +266,10 @@ final class FluidAudioStreamingProvider: StreamingTranscriptionProvider {
             )
             let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return nil }
-            return TextNormalizer.shared.normalizeSentence(text)
+            let remaining = agreementEngine.finalText(
+                text, timings: result.tokenTimings, timeOffset: Double(seekSample) / sampleRate
+            )
+            return TextNormalizer.shared.normalizeSentence(remaining)
         } catch {
             logger.error("Final transcription failed: \(error.localizedDescription, privacy: .public)")
             throw error

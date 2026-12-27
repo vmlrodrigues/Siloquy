@@ -14,6 +14,7 @@ struct DevKeyboardShortcuts: View {
         UserDefaults.standard.dictionary(forKey: DevUpgrade.snapshotKey)?["isMiddleClickToggleEnabled"] as? Bool == true
 
     private var recordingDetail: String {
+        if let problem = shortcuts.problem { return problem.explanation }
         guard shortcuts.access.allowed else {
             return "To use global shortcuts, review access in Settings → Permissions."
         }
@@ -129,7 +130,7 @@ struct DevKeyboardShortcuts: View {
             #else
             let outputKey = "either Option key"
             #endif
-            Text("This removes your custom shortcuts in \(AppContainer.displayName). Use \(DevelopmentShortcuts.recording.instructionLabel) for dictation, \(outputKey) to switch output and Esc twice to cancel.")
+            Text("This removes your custom shortcuts in \(AppContainer.displayName). Use \(DevelopmentShortcuts.recording.instructionLabel) to dictate, \(outputKey) to switch output and \(RecommendedSettings.pasteLastEnhancementShortcut.instructionLabel) to paste the last result. Press Esc twice to cancel.")
         }
     }
 

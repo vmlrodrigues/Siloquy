@@ -29,6 +29,14 @@ enum TranscriptionModelRegistry {
         return onDeviceModels + cloudModels
     }()
 
+    #if SILOQUY_REDESIGN
+    private static let parakeetV2Size = LocalModel.formattedSize(ParakeetRevision.englishDownloadBytes)
+    private static let parakeetV3Size = LocalModel.formattedSize(ParakeetRevision.multilingualDownloadBytes)
+    #else
+    private static let parakeetV2Size = "474 MB"
+    private static let parakeetV3Size = "494 MB"
+    #endif
+
     private static let onDeviceModels: [any TranscriptionModel] = {
         [
             // Native Apple Model
@@ -45,7 +53,7 @@ enum TranscriptionModelRegistry {
                 name: "parakeet-tdt-0.6b-v2",
                 displayName: "Parakeet V2",
                 description: "NVIDIA's Parakeet V2 model optimized for lightning-fast English-only transcription",
-                size: "474 MB",
+                size: parakeetV2Size,
                 speed: 0.99,
                 accuracy: 0.94,
                 ramUsage: 0.8,
@@ -56,7 +64,7 @@ enum TranscriptionModelRegistry {
                 name: "parakeet-tdt-0.6b-v3",
                 displayName: "Parakeet V3",
                 description: "Parakeet V3 with English and 25 European language support",
-                size: "494 MB",
+                size: parakeetV3Size,
                 speed: 0.99,
                 accuracy: 0.94,
                 ramUsage: 0.8,
@@ -68,7 +76,6 @@ enum TranscriptionModelRegistry {
             WhisperModel(
                 name: "ggml-tiny",
                 displayName: "Tiny",
-                size: "75 MB",
                 supportedLanguages: LanguageDictionary.forProvider(isMultilingual: true, provider: .whisper),
                 description: "Tiny model, fastest, least accurate",
                 speed: 0.95,
@@ -78,7 +85,6 @@ enum TranscriptionModelRegistry {
             WhisperModel(
                 name: "ggml-tiny.en",
                 displayName: "Tiny (English)",
-                size: "75 MB",
                 supportedLanguages: LanguageDictionary.forProvider(isMultilingual: false, provider: .whisper),
                 description: "Tiny model optimized for English, fastest, least accurate",
                 speed: 0.95,
@@ -88,7 +94,6 @@ enum TranscriptionModelRegistry {
             WhisperModel(
                 name: "ggml-base",
                 displayName: "Base",
-                size: "142 MB",
                 supportedLanguages: LanguageDictionary.forProvider(isMultilingual: true, provider: .whisper),
                 description: "Base model, good balance between speed and accuracy, supports multiple languages",
                 speed: 0.85,
@@ -98,7 +103,6 @@ enum TranscriptionModelRegistry {
             WhisperModel(
                 name: "ggml-base.en",
                 displayName: "Base (English)",
-                size: "142 MB",
                 supportedLanguages: LanguageDictionary.forProvider(isMultilingual: false, provider: .whisper),
                 description: "Base model optimized for English, good balance between speed and accuracy",
                 speed: 0.85,
@@ -108,7 +112,6 @@ enum TranscriptionModelRegistry {
             WhisperModel(
                 name: "ggml-large-v2",
                 displayName: "Large v2",
-                size: "2.9 GB",
                 supportedLanguages: LanguageDictionary.forProvider(isMultilingual: true, provider: .whisper),
                 description: "Large model v2, slower than Medium but more accurate",
                 speed: 0.3,
@@ -118,7 +121,6 @@ enum TranscriptionModelRegistry {
             WhisperModel(
                 name: "ggml-large-v3",
                 displayName: "Large v3",
-                size: "2.9 GB",
                 supportedLanguages: LanguageDictionary.forProvider(isMultilingual: true, provider: .whisper),
                 description: "Large model v3, very slow but most accurate",
                 speed: 0.3,
@@ -128,7 +130,6 @@ enum TranscriptionModelRegistry {
             WhisperModel(
                 name: "ggml-large-v3-turbo",
                 displayName: "Large v3 Turbo",
-                size: "1.5 GB",
                 supportedLanguages: LanguageDictionary.forProvider(isMultilingual: true, provider: .whisper),
                 description: "Large model v3 Turbo, faster than v3 with similar accuracy",
                 speed: 0.75,
@@ -138,7 +139,6 @@ enum TranscriptionModelRegistry {
             WhisperModel(
                 name: "ggml-large-v3-turbo-q5_0",
                 displayName: "Large v3 Turbo (Quantized)",
-                size: "547 MB",
                 supportedLanguages: LanguageDictionary.forProvider(isMultilingual: true, provider: .whisper),
                 description: "Quantized version of Large v3 Turbo, faster with slightly lower accuracy",
                 speed: 0.75,

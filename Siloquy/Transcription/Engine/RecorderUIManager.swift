@@ -111,12 +111,12 @@ class RecorderUIManager: ObservableObject {
         } else {
             #if SILOQUY_REDESIGN
             guard !AudioTranscriptionManager.shared.isProcessingAudio else {
-                NotificationManager.shared.showNotification(title: "Finish transcribing files before dictating.", type: .warning)
+                NotificationManager.shared.showNotification(context: .recording, title: "Finish transcribing files before dictating.", type: .warning)
                 return
             }
             let languages = DictationLanguageManager.shared
             guard !languages.isPreparingOffline else {
-                NotificationManager.shared.showNotification(title: "Wait for offline setup to finish before dictating.", type: .warning)
+                NotificationManager.shared.showNotification(context: .recording, title: "Wait for offline setup to finish before dictating.", type: .warning)
                 return
             }
             let current = languages.current
@@ -142,8 +142,9 @@ class RecorderUIManager: ObservableObject {
             languages.refreshSpeechModels()
             if let service = engine.enhancementService,
                service.output(for: .idle)?.isTranslation == true,
-               service.getAIService()?.gemmaService.needsSetup != false {
+               service.translationUnavailable {
                 NotificationManager.shared.showNotification(
+                    context: .recording,
                     title: "Choose Original on Home or set up Gemma before translating.",
                     type: .warning, duration: 8,
                     actionButton: ("Set up", { TranslationRecovery.openSetup() })
@@ -151,12 +152,13 @@ class RecorderUIManager: ObservableObject {
                 return
             }
             if let reason = AudioDeviceManager.shared.microphoneUnavailableReason {
-                NotificationManager.shared.showNotification(title: reason, type: .warning)
+                NotificationManager.shared.showNotification(context: .recording, title: reason, type: .warning)
                 return
             }
             let state = languages.state(of: current)
             guard let selected = state.selected, state.isReady else {
                 NotificationManager.shared.showNotification(
+                    context: .recording,
                     title: "Set up \(current.nativeName) in Languages before dictating.",
                     type: .warning, duration: 8,
                     actionButton: ("Languages", { [weak menuBarManager] in
@@ -253,7 +255,7 @@ class RecorderUIManager: ObservableObject {
         if let check = pendingLocaleCheck {
             pendingLocaleCheck = nil
             engine.endLocaleCheck(check)
-            NotificationManager.shared.showNotification(title: "Microphone disconnected.", type: .warning)
+            NotificationManager.shared.showNotification(context: .recording, title: "Microphone disconnected.", type: .warning)
             return
         }
         isCancelling = true
@@ -265,6 +267,7 @@ class RecorderUIManager: ObservableObject {
             let canRecover = DevRetentionPolicy.current != .history(minutes: 0)
                 && audio.map { FileManager.default.fileExists(atPath: $0.path) } == true
             NotificationManager.shared.showNotification(
+                context: .recordingResult,
                 title: "Microphone disconnected. Nothing was pasted.",
                 type: .warning,
                 duration: 8,

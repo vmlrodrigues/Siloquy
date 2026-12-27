@@ -18,6 +18,9 @@ class MiniWindowManager: ObservableObject {
                 MiniRecorderView(stateProvider: engine, recorder: recorder)
                     .environmentObject(manager)
                     .environmentObject(enhancementService)
+                    #if SILOQUY_REDESIGN
+                    .environmentObject(enhancementService.writingModel)
+                    #endif
             )
         }
         setupNotifications()

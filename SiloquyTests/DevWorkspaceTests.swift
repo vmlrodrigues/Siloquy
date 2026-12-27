@@ -6,6 +6,170 @@ import Testing
 @testable import Siloquy
 
 struct DevWorkspaceTests {
+    @MainActor @Test func shortRevisionKeepsTheTwoV3EncodersDistinct() throws {
+        let english = try #require(ModelUpdate.speechModels.first { $0.name == "parakeet-tdt-0.6b-v2" })
+        let multilingual = try #require(ModelUpdate.multilingual)
+        let v2 = InstalledModelRevision(.english, model: english)
+        let original = InstalledModelRevision(.multilingual, model: multilingual)
+        let revised = InstalledModelRevision(.multilingualInt8, model: multilingual)
+        #expect(v2.caption == "Revision ee09c56")
+        #expect(original.commit == revised.commit)
+        #expect(original.caption == "Revision 7dd20fe · Original encoder")
+        #expect(revised.caption == "Revision 7dd20fe · Updated encoder")
+        let gemma = GemmaService.e4b
+        let current = try #require(gemma.downloadRevision)
+        let previous = try #require(gemma.previousVersions.first?.revision)
+        #expect(InstalledModelRevision(commit: previous).caption == "Revision f254b5b")
+        #expect(InstalledModelRevision(commit: current).caption == "Revision b36a480")
+    }
+
+    /// Keep the same off-screen window mounted through the retry. Compare
+    /// against the rendered reference at the current font and display scale.
+    @MainActor private func checkCaption<V: View>(
+        _ caption: V, expected: InstalledModelRevision, retry: () async throws -> Void
+    ) async throws {
+        let host = NSHostingView(rootView: caption.fixedSize())
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 260, height: 48),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = host
+
+        func displays(_ revision: InstalledModelRevision?) async throws -> Bool {
+            let reference = RevisionText(revision: revision, checking: false).fixedSize()
+                .environment(\.displayScale, window.backingScaleFactor)
+            let width = NSHostingView(rootView: reference).fittingSize.width
+            let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+            repeat {
+                host.layoutSubtreeIfNeeded()
+                if abs(host.fittingSize.width - width) < 1 { return true }
+                try await Task.sleep(for: .milliseconds(20))
+            } while ContinuousClock.now < deadline
+            return false
+        }
+
+        try #require(try await displays(nil))
+        try await retry()
+        #expect(try await displays(expected))
+    }
+
+    @MainActor @Test(arguments: [true, false])
+    func gemmaCaptionRecoversOnRetryOrActivation(legacy: Bool) async throws {
+        let f = try GemmaUpdateTests.Fixture(previousSize: legacy ? 3 : 4)
+        defer { f.cleanUp() }
+        let file = legacy ? f.shared : f.local
+        try Data((legacy ? "old" : "new").utf8).write(to: file)
+        let identity = try #require(LocalModelFile(file))
+        let files = FileManager.default
+        try files.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
+
+        let center = NotificationCenter()
+        let caption = GemmaRevisionCaption(gemma: f.service, activationCenter: center)
+        let expected = InstalledModelRevision(commit: legacy ? "old-revision" : "new-revision")
+        try await checkCaption(caption, expected: expected) {
+            #expect(f.service.installedRevision == nil)
+            try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            #expect(LocalModelFile(file) == identity)
+            if legacy {
+                await f.service.checkForModelUpdate(retry: true)
+            } else {
+                center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+            }
+        }
+        #expect(f.service.installedRevision == expected.commit)
+        #expect(f.service.updateAvailable == legacy)
+    }
+
+    @MainActor @Test(arguments: [true, false])
+    func parakeetCaptionRecoversOnRefreshOrCheckAgain(english: Bool) async throws {
+        let f = try ParakeetRevisionTests.Fixture(english: english)
+        defer { f.cleanUp() }
+        let fluid = f.manager()
+        let key = try #require(fluid.installedRevisionKey(for: f.model))
+        let verify = fluid.matchesOriginal
+        fluid.matchesOriginal = { _, _ in throw CocoaError(.fileReadNoPermission) }
+        let expected = InstalledModelRevision(f.store.original, model: f.model)
+        try await checkCaption(ParakeetRevisionCaption(fluid: fluid, model: f.model), expected: expected) {
+            fluid.matchesOriginal = verify
+            if english {
+                fluid.refreshRevisionEntries()
+            } else {
+                let g = try GemmaUpdateTests.Fixture()
+                defer { g.cleanUp() }
+                await ModelUpdate.parakeet.check(gemma: g.service, fluid: fluid)
+            }
+        }
+        #expect(fluid.installedRevisionKey(for: f.model) == key)
+        #expect(await fluid.installedRevision(for: f.model)?.id == f.store.original.id)
+        #expect(fluid.revisionStatus(for: f.model).updateAvailable == !english)
+    }
+
+    @MainActor @Test func retainedE2BDoesNotImplyAllModelsAreMissing() throws {
+        let f = try ParakeetRevisionTests.Fixture()
+        defer { f.cleanUp() }
+        let e2b = try #require(GemmaService.catalog.first { $0.id == "gemma4-e2b" })
+        try Data("retained".utf8).write(to: f.root.appendingPathComponent(e2b.filename))
+        f.defaults.set(e2b.id, forKey: "localModelSelectedID")
+        let ai = AIService(defaults: f.defaults, modelDirectory: f.root, automaticallyInitialize: false)
+        let fluid = FluidAudioModelManager(defaults: f.defaults, modelsExist: { _ in false })
+        fluid.revisionStore = { _ in f.store }
+        let list = InstalledModelList(fluid: fluid, gemma: ai.gemmaService)
+        let expected = Text("No Parakeet or Gemma 4 E4B revisions to show.")
+        #expect(NSHostingView(rootView: list.fixedSize()).fittingSize ==
+                NSHostingView(rootView: expected.fixedSize()).fittingSize)
+        #expect(ai.gemmaService.isDownloaded(e2b))
+        #expect(f.defaults.string(forKey: "localModelSelectedID") == e2b.id)
+    }
+
+    @Test(arguments: ["History", "Settings", "Transcribe Audio", "Enhancement", "Languages", "Home"])
+    func destinationIsKnownBeforeActivation(_ destination: String) throws {
+        let requests = WorkspaceRequests()
+        let previous = requests.generation
+        var navigation = WorkspaceNavigation()
+        requests.request(destination) {
+            #expect(requests.destination == destination)
+            #expect(requests.generation != previous)
+            if let target = requests.take() { navigation.open(target) }
+        }
+        #expect(requests.take() == nil)
+        #expect(navigation.isHome == (destination == "Home"))
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(ModelUpdateNotice.shouldPresent([.parakeet], in: defaults, idle: true, onHome: navigation.isHome,
+                                                presentingSheet: false) == (destination == "Home"))
+        #expect(ModelUpdateNotice.unseen([.parakeet], in: defaults))
+    }
+
+    @Test func coldLaunchConsumesOnlyTheLatestDestinationOnce() {
+        let requests = WorkspaceRequests()
+        requests.request("Home") {}
+        requests.request("History") {}
+        #expect(requests.take() == "History")
+        #expect(requests.take() == nil)
+    }
+
+    @MainActor @Test func fileRequestSurvivesWindowActivationAndSheetDismissal() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        try Data().write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let files = AudioTranscriptionManager()
+        let requests = WorkspaceRequests()
+        var navigation = WorkspaceNavigation()
+        let origin = navigation
+        requests.openFile(url, files: files) {}
+        requests.openFile(url, files: files) {
+            #expect(files.queue.map(\.url) == [url])
+            #expect(files.queue.first?.status == .pending)
+            #expect(!files.isProcessingQueue)
+        }
+        navigation.open(try #require(requests.take()))
+        #expect(navigation.detail == .transcribeAudio)
+        #expect(navigation != origin)
+        #expect(!navigation.isHome)
+    }
+
     @Test(arguments: ["pt-PT", "sv-SE"])
     func unfinishedLanguageResumesIndependentlyOfTheActiveRecorder(_ id: String) throws {
         let suite = UUID().uuidString
@@ -26,6 +190,8 @@ struct DevWorkspaceTests {
     }
 
     @Test func aboutIdentifiesOnlyMatchingPrivateBuildNumbers() {
+        #expect(DevAbout.versionLabel(marketing: "1.0.0", build: "1.0.0") == "1.0.0")
+        #expect(DevAbout.versionLabel(marketing: "1.0.0", build: "1.0.0b1") == "1.0.0 Beta 1")
         #expect(DevAbout.versionLabel(marketing: "0.19.0", build: "0.19.0b1") == "0.19.0 Beta 1")
         #expect(DevAbout.versionLabel(marketing: "0.19.0", build: "0.19.0b12") == "0.19.0 Beta 12")
         for build in [nil, "0.19.0", "0.19.0b", "0.18.0b1", "0.19.0b0", "102"] {
@@ -77,6 +243,47 @@ struct DevWorkspaceTests {
             #expect(required.height <= available.height)
             #expect(required.width <= available.width)
         }
+    }
+
+    private struct TabLabel: View {
+        @Environment(\.isFocusEffectEnabled) var showsRing
+        @Environment(\.isEnabled) var enabled
+        let observe: (Bool, Bool) -> Void
+
+        var body: some View {
+            observe(showsRing, enabled)
+            return Text("Tab")
+        }
+    }
+
+    @MainActor @Test(arguments: WorkspaceTab.allCases)
+    func tabsHideFocusRingsAndStillNavigate(tab: WorkspaceTab) throws {
+        var navigation = WorkspaceNavigation()
+        navigation.show(.history)
+        let binding = Binding(get: { navigation }, set: { navigation = $0 })
+        var showsRing: Bool?
+        var enabled: Bool?
+        let button = WorkspaceTabButton(item: tab, navigation: binding) { _ in
+            TabLabel { showsRing = $0; enabled = $1 }
+        }
+        // Give the off-screen button a key equivalent without changing the user's key loop.
+        let host = NSHostingView(rootView: button.keyboardShortcut(.defaultAction))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 160, height: 60),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        #expect(showsRing == false)
+        #expect(enabled == true)
+        let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                timestamp: ProcessInfo.processInfo.systemUptime,
+                                                windowNumber: window.windowNumber, context: nil,
+                                                characters: "\r", charactersIgnoringModifiers: "\r",
+                                                isARepeat: false, keyCode: 36))
+        #expect(window.performKeyEquivalent(with: key))
+        #expect(navigation.page == tab)
+        #expect(navigation.detail == nil)
     }
 
     @Test func actionsReturnToThePageThatOpenedThem() {

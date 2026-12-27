@@ -3,183 +3,259 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Get started with the Siloquy beta. Install the app, review macOS permissions and try dictation, refinement and translation.">
-  <title>Getting started with Siloquy — Mac guide</title>
-  <link rel="icon" href="siloquy.svg">
-  <link rel="stylesheet" href="site.css">
-  <script defer src="site.js"></script>
+  <meta name="description" content="Use Siloquy on your Mac. Learn the keyboard shortcuts, paste your last result, refine or translate a dictation, or set up the app.">
+  <title>Using Siloquy — Shortcuts, setup and help</title>
+  <link rel="icon" href="siloquy.svg?v=38631f8d7f">
+  <link rel="stylesheet" href="site.css?v=8e9760ce8e">
+  <script defer src="site.js?v=23774a9cf5"></script>
 </head>
 <body class="guide">
-<a class="skip" href="#main">Skip to instructions</a>
+<a class="skip for-use" href="#use">Skip to instructions</a>
+<a class="skip for-setup" href="#setup">Skip to instructions</a>
 <header class="mast wrap">
-  <a class="brand" href="index.html"><img src="siloquy.svg" width="46" height="46" alt="">Siloquy</a>
+  <a class="brand" href="index.html" aria-label="Siloquy home"><img src="siloquy.svg?v=38631f8d7f" width="46" height="46" alt=""><span>Siloquy</span></a>
   <nav aria-label="Main">
-    <a href="index.html#examples">Examples</a>
-    <a href="#shortcuts">Shortcuts</a>
-    <a class="source" href="#help">Help</a>
+    <a href="#use">Using Siloquy</a>
+    <a href="#setup">Setup</a>
+    <a href="#help">Help</a>
+    <a class="download" href="https://github.com/vmlrodrigues/Siloquy/releases/latest/download/Siloquy.dmg" aria-label="Download for Mac">Download<span> for Mac</span></a>
   </nav>
 </header>
 <main id="main" class="wrap">
-  <div class="guide-title">
-    <p class="eyebrow">Mac guide · 0.19 beta</p>
-    <h1>Getting <em>started.</em></h1>
-    <p class="lead">From opening the disk image to seeing your first sentence in another app.</p>
-  </div>
-  <div class="reading">
-    <nav class="contents" aria-label="Guide chapters">
-      <a href="#install">Install Siloquy</a>
-      <a href="#permissions">Permissions</a>
-      <a href="#languages">Languages</a>
-      <a href="#try-it">Try it</a>
-      <a href="#writing-tools">Writing tools</a>
-      <a href="#shortcuts">Keyboard shortcuts</a>
-      <a href="#help">Troubleshooting</a>
-    </nav>
-    <article>
-      <section id="install">
-        <h2>Install Siloquy</h2>
-        <p>You’ll need a Mac with Apple silicon, macOS 14 or later and internet access for the initial downloads. Once the models are ready, you can dictate offline.</p>
-        <ol>
-          <li>Open the <strong>.dmg</strong> you received for the beta. The <a href="https://github.com/vmlrodrigues/Siloquy/releases/latest">public release</a> has a different setup.</li>
-          <li>Drag <strong>Siloquy</strong> into <strong>Applications</strong>. Wait for the copy to finish, then eject the disk image in Finder.</li>
-          <li>Open <strong>Siloquy</strong> from Applications. Confirm <strong>Open</strong> if macOS asks, then click <strong>Get started</strong>.</li>
-        </ol>
-        <aside>Already past the welcome screen? Go to <strong>Settings → Permissions → Set up dictation</strong> to try setup again.</aside>
-      </section>
-      <section id="permissions">
-        <h2>Permissions</h2>
-        <p>Click <strong>Allow microphone</strong> so Siloquy can hear you dictate. For keyboard shortcuts and automatic paste across apps, macOS requires a second permission. You can skip it and copy manually.</p>
-        <h3>Automatic paste</h3>
-        <p>With the cursor in your email or document, tap your shortcut, speak and tap again. Siloquy uses the clipboard briefly and sends <kbd>⌘</kbd><kbd>V</kbd> for you. You can adjust clipboard restoration under <strong>Settings → Recording and microphone</strong>.</p>
-        <p>To enable the shortcut and paste, open System Settings from Siloquy. Under <strong>Privacy &amp; Security</strong>, follow the steps for the pane you see.</p>
-        <details open>
-          <summary>System &amp; App Protection Override <small>macOS 27.3 and later</small></summary>
-          <p>Click <strong>Review the steps</strong> if offered, then <strong>Open System Settings</strong>. The floating guide steps aside when you interact with Settings. Siloquy keeps checking access.</p>
-          <ol>
-            <li>Click <strong>+</strong> below the list. Choose <strong>Siloquy</strong> under <strong>Recently Requested</strong>. If it’s missing, choose <strong>Choose App…</strong> and find it in Applications.</li>
-            <li>For dictation across apps, click <strong>Override System Protections</strong>. Some Macs call it <strong>Bypass System Protections</strong>. We recommend this for automatic paste. <strong>Choose Apps</strong> limits control to selected apps and leaves Siloquy’s global shortcuts and automatic paste off.</li>
-            <li>Full access lets an app control your Mac and access your data. Read each warning. If you agree, click <strong>OK</strong> for each one, then <strong>Allow System &amp; App Protection Override</strong>. Authenticate if asked.</li>
-          </ol>
-          <aside>Apple lists everything full access permits. Siloquy checks for your shortcuts and sends <kbd>⌘V</kbd> to paste. It doesn’t log what you type, scan messages or photos, read your browsing history or browse the web as you.</aside>
-          <p>Already chose <strong>Choose Apps</strong>? Click <strong>ⓘ</strong> beside Siloquy to review access. If the override is missing, remove Siloquy from the list with <strong>−</strong> and add it again.</p>
-          <p>Can’t find Siloquy? Click <strong>Copy path</strong> in Siloquy, press <kbd>⇧⌘G</kbd> in the file picker, paste and press Return.</p>
-        </details>
-        <details>
-          <summary>Device Control and Data Access <small>macOS 27.0–27.2</small></summary>
-          <p>Look for Siloquy in the list and turn it on. If it’s missing, click <strong>+</strong> and select Siloquy from Applications, or drag the app icon from the floating guide into the list. Authenticate if prompted.</p>
-        </details>
-        <details>
-          <summary>Accessibility <small>macOS 26 and earlier</small></summary>
-          <p>Turn on Siloquy in the list. If the app is missing, click <strong>+</strong> and select it from Applications or drag its icon from the guide. Authenticate if prompted.</p>
-        </details>
-        <p>When macOS confirms access, setup moves on to language selection. If you’re still waiting, click <strong>Check again</strong>. You can reopen Settings from Siloquy to bring the guide back. If you already approved full access, <strong>Continue setup while checking</strong> lets you choose a language while Siloquy waits.</p>
-        <h3>Manual copy</h3>
-        <p>Prefer to keep app control off? Choose <strong>Continue with manual copy</strong>. In everyday use, select <strong>Start dictation</strong> from the Siloquy menu bar icon, stop, choose <strong>Copy</strong> and paste with <kbd>⌘</kbd><kbd>V</kbd>. Change your mind anytime in <strong>Settings → Permissions</strong>.</p>
-        <details>
-          <summary>Why does macOS ask for so much access?</summary>
-          <p>Siloquy listens for your dictation shortcut while another app is active and sends the paste command to that app. Apple changed the controls for this in macOS 27.3. I’ve asked Apple whether Siloquy can qualify for its assistive technology entitlement. For now, manual copy lets you dictate without granting control of your Mac.</p>
-          <p><a href="https://support.apple.com/en-us/149699">Apple’s guide to managing access</a> · <a href="https://developer.apple.com/news/?id=oqng0zjk">What changed in macOS 27.3</a></p>
-        </details>
-      </section>
-      <section id="languages">
-        <h2>Languages</h2>
-        <p>Choose the language you’ll <em>speak</em>. Click <strong>Download &amp; continue</strong> or, if it’s already installed, <strong>Try dictation</strong>. Siloquy picks the speech model for you.</p>
-        <p>Parakeet checks for files, downloads what’s missing and prepares the model on your Mac. The last few files can take a moment. The timer covers all three steps.</p>
-        <details>
-          <summary>Which model does my language use?</summary>
-          <dl>
-            <dt>Parakeet V2</dt><dd>English</dd>
-            <dt>Parakeet V3</dt><dd>Portuguese (Portugal and Brazil), Dutch, Swedish and Russian</dd>
-            <dt>Whisper Large V3 Turbo</dt><dd>Afrikaans and Ukrainian</dd>
-            <dt>Apple Speech</dt><dd>French, German, Italian and Spanish, where supported on macOS 26 or later</dd>
+  <div id="use" class="for-use">
+    <div class="guide-title">
+      <p class="eyebrow">Mac guide · 1.0</p>
+      <h1>Using <em>Siloquy.</em></h1>
+      <p class="lead">Click in a message, email or document. Tap Right Command&nbsp;⌘, speak and tap again to paste.</p>
+    </div>
+    <div class="reading">
+      <button class="topics" type="button" aria-expanded="false" aria-controls="everyday-topics" hidden>Jump to a topic</button>
+      <nav id="everyday-topics" class="contents" aria-label="Using Siloquy">
+        <a href="#shortcuts">Keyboard shortcuts</a>
+        <a href="#paste-last">Paste last result</a>
+        <a href="#writing-tools">Refine and translate</a>
+        <a href="#history">History and privacy</a>
+        <a href="#dictionary">Names and spelling</a>
+        <a href="#files">Transcribe a file</a>
+        <a href="#help">Troubleshooting</a>
+      </nav>
+      <article>
+        <section id="shortcuts">
+          <h2>Keyboard shortcuts</h2>
+          <p>These are the defaults with <a href="#permissions">automatic paste</a>. Check or change them in <strong>Settings → Keyboard shortcuts</strong>.</p>
+          <dl class="keys">
+            <dt><kbd>Right ⌘</kbd></dt><dd><strong>Dictate.</strong> Tap to start and stop, or hold Right Command and release to finish.</dd>
+            <dt><kbd>Option ⌥</kbd></dt><dd><strong>Switch output.</strong> Tap either Option key while speaking to switch between Original and your <a href="#writing-tools">writing tool</a>, even while holding Right Command.</dd>
+            <dt><kbd aria-label="Shift Command R">⇧⌘R</kbd></dt><dd><strong><a href="#paste-last">Paste last result.</a></strong> Click where you want your last dictation and press Shift–Command–R.</dd>
+            <dt><kbd>Esc</kbd> <kbd>Esc</kbd></dt><dd><strong>Cancel.</strong> Press Escape twice within 1.5 seconds. The first press shows a reminder.</dd>
           </dl>
-        </details>
-        <p>Later, open <strong>Languages → Add language</strong>. On Home, switch <strong>Dictation language</strong> before you start recording. Each language remembers your preferred output.</p>
-      </section>
-      <section id="try-it">
-        <h2>Try it</h2>
-        <p>On <strong>Give it a go</strong>, click <strong>Record</strong> or tap Right Command <kbd>⌘</kbd>. Say a sentence, then click <strong>Stop</strong> or tap again. Use the key shown if yours differs.</p>
-        <blockquote>Can we, um, can we move the meeting to Friday? Same time.</blockquote>
-        <p>This test uses your Mac’s current sound input and stays out of History. If your saved dictation microphone differs, both are shown above the recording. Your recording shortcut works here even with manual copy.</p>
-        <p>Want to try refinement here? Under <strong>Optional writing tools</strong>, download <strong>Gemma 4 E4B</strong>. Wait for it to finish, then click <strong>Refine wording</strong> and compare <strong>Original</strong> with <strong>Refined</strong>. On your next take, tap either Option <kbd>⌥</kbd> key while speaking to switch between them.</p>
-        <p>Ready to dictate? Click <strong>Start using Siloquy</strong>. Gemma can finish downloading in the background while you dictate.</p>
-        <details>
-          <summary>Where does Siloquy go when I close the window?</summary>
-          <p>On a fresh install, Siloquy stays in the menu bar and hides its Dock icon when you close the window. The recorder appears at the top of the screen. Change either setting in <strong>Settings → Recording and microphone → Appearance</strong>. Upgrading keeps your preferences.</p>
-          <p>To start Siloquy when you sign in, turn on <strong>Launch at Login</strong> in the menu bar menu.</p>
-        </details>
-        <aside><strong>Check automatic paste separately.</strong> After setup, open a blank TextEdit document and click inside it. Tap <kbd>Right ⌘</kbd>, say a sentence and tap again. Your text should appear at the cursor. Use the key shown on Home if yours differs.</aside>
-      </section>
-      <section id="writing-tools">
-        <h2>Writing tools</h2>
-        <p>On Home, open <strong>Manage writing tools</strong> to download Gemma 4 E4B (about 3.4 GB) or check its progress. You can keep dictating with <strong>Original</strong>. Once Gemma is ready, you can refine or translate on your Mac.</p>
-        <h3>Refine one dictation</h3>
-        <p>After setup, tap Right Command <kbd>⌘</kbd> to start. While speaking, press <kbd>⌘1</kbd> to refine your wording, then tap Right Command again to stop. Your next dictation still starts with your default.</p>
-        <p>Prefer to click? Choose <strong>Refine wording</strong> under <strong>This dictation</strong> while recording. To use it every time for that language, choose it under <strong>Default output</strong> before you start.</p>
-        <h3>Speak Dutch and write in English</h3>
-        <ol>
-          <li>Add Dutch in <strong>Languages</strong> and finish the speech download. Keep English enabled too.</li>
-          <li>On Home, set <strong>Dictation language</strong> to <strong>Nederlands</strong> and <strong>Default output</strong> to <strong>Translate to English</strong>.</li>
-          <li>Say <span lang="nl">“Kunnen we de vergadering naar vrijdag verplaatsen?”</span> Expect something like “Can we move the meeting to Friday?”</li>
-        </ol>
-        <p>To reverse direction, switch the spoken language to English and select <strong>Translate to Dutch</strong>. Check names, dates and numbers before sending.</p>
-        <details>
-          <summary>How do I dictate into an AI chat?</summary>
-          <p>Click in the chat’s message field and dictate as you would in a document. With <strong>Original</strong>, you can ask the assistant to reply in English while you speak your own language. Or choose <strong>Translate to English</strong> to review the English request before sending it.</p>
-          <p>Siloquy transcribes and translates locally. When you send text to a chat service, that service receives the message.</p>
-        </details>
-        <a class="more" href="index.html#examples">Compare three example outputs <span aria-hidden="true">→</span></a>
-      </section>
-      <section id="shortcuts">
-        <h2>Keyboard shortcuts</h2>
-        <p>These are the beta defaults with automatic paste. See your keys in <strong>Settings → Keyboard shortcuts</strong>.</p>
-        <dl class="keys">
-          <dt><kbd>Right ⌘</kbd></dt><dd>Tap Right Command to start and stop, or hold it while speaking.</dd>
-          <dt><kbd>Option ⌥</kbd></dt><dd>Tap either Option key while speaking to switch between Original and your writing tool, even while holding Right Command.</dd>
-          <dt><kbd>Esc</kbd> <kbd>Esc</kbd></dt><dd>Press Escape twice to cancel.</dd>
-        </dl>
-        <h3>Choose an output while speaking</h3>
-        <p>Use these after setup with Gemma installed. Tap and release Right Command to start, then press Command and a number to change just this dictation.</p>
-        <dl class="keys">
-          <dt><kbd>⌘1</kbd></dt><dd>Refine your wording, even with only one language.</dd>
-          <dt><kbd>⌘2</kbd>–<kbd>⌘0</kbd></dt><dd>Translate into another enabled language. The first nine get keys in the order added, from 2 to 9, then 0.</dd>
-        </dl>
-        <aside>Start with English, then add Dutch and Swedish. You’ll get <kbd>⌘2</kbd> for English, <kbd>⌘3</kbd> for Dutch and <kbd>⌘4</kbd> for Swedish. When you dictate in Dutch, <kbd>⌘3</kbd> is inactive. The others keep their numbers.</aside>
-        <p>Upgrades and custom keys can change the numbers. Check <strong>More shortcuts → Writing tools</strong> for yours. To switch the language you <em>speak</em>, assign keys under <strong>More shortcuts → Dictation language</strong> and use them <em>before</em> recording.</p>
-        <details>
-          <summary>Other shortcuts and recording modes</summary>
-          <p>In Siloquy’s menu, <kbd>⇧⌘C</kbd> copies the last transcription and <kbd>⇧⌘H</kbd> opens History. For global keys, see <strong>More shortcuts → History and dictionary</strong>. Assign <strong>Paste last result</strong> on the main shortcuts screen.</p>
-          <p>In <strong>Try it</strong>, tap Option during recording or click <strong>Refine wording</strong> afterwards. With manual copy, start dictation from the menu bar after setup.</p>
-          <p>Custom shortcuts take priority. In Siloquy Dev, use Right Option <kbd>⌥</kbd> to record, Left Option <kbd>⌥</kbd> to switch output and Left Command <kbd>⌘</kbd> for number shortcuts.</p>
-        </details>
-      </section>
-      <section id="help">
-        <h2>Troubleshooting</h2>
-        <details>
-          <summary>I allowed access but nothing appears when I dictate.</summary>
-          <p>Open <strong>Settings → Permissions</strong> and check the microphone and app control status. Try a sentence in a blank TextEdit document. If it works there, check the text field in the other app. You can copy saved results from History.</p>
-        </details>
-        <details>
-          <summary>Siloquy isn’t picking up my voice.</summary>
-          <p>Check <strong>System Settings → Sound → Input</strong> and choose the microphone you want. In <strong>Settings → Recording and microphone</strong>, follow the system input if you switch between your Mac and headphones.</p>
-        </details>
-        <details>
-          <summary>My language download hasn’t moved.</summary>
-          <p>Checking files and preparing the model can take a while. If the transfer stalls, check your connection and available disk space. During setup, click <strong>Cancel download</strong> to retry. In <strong>Languages</strong>, cancelling a Parakeet download stops it for every language sharing that model.</p>
-          <p>Chose <strong>Finish later</strong>? Open <strong>Languages</strong>, finish the download beside the language you chose and select it for dictation.</p>
-        </details>
-        <details>
-          <summary>My words appear but they aren’t translated.</summary>
-          <p>Check that Gemma has finished downloading in <strong>Writing tools</strong>. Make sure both languages are enabled. On Home, check the spoken language and select a different language as the output. <a href="#writing-tools">See the Dutch example</a>.</p>
-        </details>
-        <details>
-          <summary>Where did my old settings go?</summary>
-          <p>The redesigned app focuses on Original, Refine wording and translation. Spoken triggers, custom prompts, Assistant, Power Mode and screen capture have been retired. Switch output on Home or while recording. To manage saved dictations, open History from Home or visit <strong>Settings → History and privacy</strong>.</p>
-        </details>
-        <p>Still stuck? Use <strong>Help and Support → Contact support</strong> in the menu bar. Include your macOS version and the exact step that failed. Review the draft before sending and leave out private dictations.</p>
-        <a class="more" href="#main">Back to the guide <span aria-hidden="true">↑</span></a>
-      </section>
-    </article>
+          <p><strong>Using manual copy?</strong> Choose <strong>Start dictation</strong> from the Siloquy menu bar icon, then <strong>Stop dictation</strong>. Click <strong>Copy</strong>, switch to your document and press <kbd>⌘V</kbd>.</p>
+          <h3 id="number-keys">Change just this dictation</h3>
+          <p>With Gemma ready, tap and release Right Command to start. Once recording begins, hold Left Command and press a number. Your next recording still uses your default.</p>
+          <dl class="keys">
+            <dt><kbd>⌘1</kbd></dt><dd><strong>Refine wording</strong> in the language you’re speaking. One language is enough.</dd>
+            <dt><kbd>⌘2</kbd>–<kbd>⌘0</kbd></dt><dd><strong>Translate</strong> into another enabled language. The first nine languages get keys in order, from 2 to 9, then 0.</dd>
+          </dl>
+          <aside>Add English, Dutch and Swedish in that order. English gets <kbd>⌘2</kbd>, Dutch <kbd>⌘3</kbd> and Swedish <kbd>⌘4</kbd>. Speak Dutch and press <kbd>⌘2</kbd> to write in English. The Dutch key stays in place but does nothing while you’re speaking Dutch.</aside>
+          <p>Check your numbers under <strong>Settings → Keyboard shortcuts → More shortcuts → Writing tools</strong>. Upgrades and custom keys can change them. To switch the language you <em>speak</em>, assign keys under <strong>More shortcuts → Dictation language</strong> and use them <em>before</em> recording.</p>
+          <h3>In the Siloquy menu</h3>
+          <dl class="keys">
+            <dt><kbd aria-label="Shift Command C">⇧⌘C</kbd></dt><dd><strong>Copy last transcription</strong> to the clipboard.</dd>
+            <dt><kbd aria-label="Shift Command H">⇧⌘H</kbd></dt><dd><strong>Open History</strong> to search saved dictations.</dd>
+          </dl>
+          <p>By default, these two keys work only in Siloquy’s menu. With automatic paste, you can make them work across apps under <strong>More shortcuts → History and dictionary</strong>.</p>
+          <details>
+            <summary>Using Siloquy Dev?</summary>
+            <p>The separate development app uses Right Option <kbd>⌥</kbd> to dictate and Left Option <kbd>⌥</kbd> to switch output. Use Left Command <kbd>⌘</kbd> with the number keys and for <kbd>⇧⌘R</kbd>. Custom shortcuts take priority.</p>
+          </details>
+        </section>
+        <section id="paste-last">
+          <h2>Paste last result</h2>
+          <p>Dictated a reply in the wrong window? Click in the right one and press <kbd>⇧⌘R</kbd> (Shift–Command–R). With <a href="#permissions">automatic paste</a>, this works across apps by default.</p>
+          <p>You get the refined or translated text if it’s available. Otherwise you get the original. To always paste the original, set a separate shortcut under <strong>Settings → Keyboard shortcuts → More shortcuts → History and dictionary → Paste last original transcript</strong>.</p>
+          <p>Already use <kbd>⇧⌘R</kbd> in another app? Open <strong>Settings → Keyboard shortcuts → Paste last result</strong>. Click the keys to change them or the × to clear them. Siloquy keeps your saved shortcuts when you upgrade.</p>
+          <aside><strong>Nothing to paste?</strong> Siloquy only checks the newest entry. After a cancellation or a silent recording it won’t paste an older message by mistake. Look for earlier dictations in <a href="#history">All history</a>. Immediate deletion leaves no saved text to paste again.</aside>
+          <details>
+            <summary>When should I use Retry last transcription?</summary>
+            <p>Use <strong>Paste last result</strong> if the text is right but landed in the wrong place. If transcription failed and the recording is still available, choose <strong>Retry last transcription</strong> from the Siloquy menu. Siloquy processes the audio again and copies the new result. Press <kbd>⌘V</kbd> to paste it.</p>
+          </details>
+        </section>
+        <section id="writing-tools">
+          <h2>Refine and translate</h2>
+          <p>On Home, <strong>Dictation language</strong> is what you speak. <strong>Default output</strong> is what you want to write. Siloquy remembers a separate choice for each language. To refine or translate, <a href="#gemma">download Gemma</a> once.</p>
+          <h3>Keep your wording or refine it</h3>
+          <p>Choose <strong>Original</strong> to skip AI edits. While speaking, tap <kbd>Option ⌥</kbd> to switch to your writing tool and tap again to go back. Press <kbd>⌘1</kbd> to choose <strong>Refine wording</strong> directly, even if you usually translate.</p>
+          <p>Prefer a click? Use <strong>This dictation → Refine wording</strong> on Home while recording. To refine every time, choose <strong>Default output → Refine wording</strong> before you start.</p>
+          <h3 id="translate">Speak Dutch and write in English</h3>
+          <ol>
+            <li>Open <strong>Languages → Add language</strong>. Add Dutch and English if needed. Finish the speech download for Dutch.</li>
+            <li>On Home, set <strong>Dictation language</strong> to <strong lang="nl">Nederlands</strong> and <strong>Default output</strong> to <strong>Translate to English</strong>.</li>
+            <li>Dictate <span lang="nl">“Kunnen we de vergadering naar vrijdag verplaatsen?”</span> You might get “Can we move the meeting to Friday?”</li>
+          </ol>
+          <p>To go the other way, switch the spoken language to English and choose <strong>Translate to Dutch</strong>. For a one-off translation, use the <a href="#number-keys">number shortcuts</a> while recording. Check names, dates and numbers before sending.</p>
+          <nav class="examples-links" aria-label="Writing examples">
+            <a href="index.html#examples">Compare three example outputs</a>
+            <a href="dictate-to-ai.html">Dictate into an AI chat</a>
+          </nav>
+          <h3 id="gemma">Get writing tools</h3>
+          <p>On Home, open <strong>Manage writing tools</strong> to download Gemma 4 E4B. Allow about 5.8 GB of free space for the 3.5 GB download and preparation. Use <strong>Original</strong> while you wait. Once Gemma is ready, refinement and translation work offline.</p>
+          <details>
+            <summary>Which model version do I have?</summary>
+            <p>Open <strong>Settings → About Siloquy → Parakeet and Gemma revisions</strong>. Both versions of Parakeet V3 share a revision code. Look for <strong>Original encoder</strong> or <strong>Updated encoder</strong> beside it. To see which model each language uses, open <strong>Languages</strong>.</p>
+            <p><strong>Revision unavailable</strong> means Siloquy couldn’t identify the version. If the model works, you can keep using it.</p>
+            <p>If Parakeet says <strong>Needs repair</strong>, open <strong>Languages</strong> and choose <strong>Repair</strong> beside the affected language. If you no longer use that language, you can leave it alone.</p>
+          </details>
+          <details>
+            <summary>How do I update Gemma or Parakeet?</summary>
+            <p>Choose <strong>… → Model updates</strong> at the top of the window to check Gemma 4 E4B and Parakeet V3. After an upgrade, you can also choose <strong>Review</strong> on Home when an update is available.</p>
+            <p>If you see <strong>Check again</strong>, Siloquy couldn’t verify an installed model. This button checks the files on your Mac without downloading anything. <strong>Retry</strong> starts a new download.</p>
+            <p>Check the affected languages and download size before you decide. On a hotspot? Choose <strong>Maybe later</strong>. You can keep dictating while an update downloads. If you cancel or the download fails, your current model stays available.</p>
+          </details>
+        </section>
+        <section id="history">
+          <h2>History and privacy</h2>
+          <p>Open <strong>Home → Recent dictations</strong> and expand an entry. Switch between <strong>Original</strong> and the result, then click the copy icon beside the version you want.</p>
+          <p>Forgot to refine a sentence? Click <strong>Refine wording</strong> on the saved entry or open its menu to translate. Copy the new result into your document. If you see <strong>Original language…</strong> on an older recording, choose the language you spoke first.</p>
+          <h3>Find or delete a dictation</h3>
+          <p>Open <strong>All history</strong> on Home and search for a phrase. Select the circle beside each entry you want to remove, click <strong>Delete</strong> and review the confirmation.</p>
+          <p>In <strong>Settings → History and privacy</strong>, choose how long to keep recordings. You can delete audio alone or delete text and audio together. With immediate deletion, copy anything you need before dismissing the result.</p>
+        </section>
+        <section id="dictionary">
+          <h2>Names and spelling</h2>
+          <p>If the same word keeps coming out wrong, open <strong>Settings → Dictionary → Replacements</strong>. Enter “silo key” under <strong>What Siloquy hears</strong> and “Siloquy” under <strong>What to write</strong>, then click <strong>Add</strong>. Separate alternate spellings with commas.</p>
+          <p>Replacements apply before writing tools run. For names you’d like Gemma to recognise when refining, add the correct spellings to <strong>Vocabulary</strong>.</p>
+          <p>For English spelling, first select English as your dictation language. Then open <strong>Settings → Writing tools → English spelling</strong> and choose Australian, British, Canadian or American English.</p>
+        </section>
+        <section id="files">
+          <h2>Transcribe a file</h2>
+          <ol>
+            <li>On Home, set <strong>Dictation language</strong> to the language in the recording.</li>
+            <li>Choose <strong>Transcribe a file</strong>. Drop in audio or video, or click <strong>Choose files…</strong>.</li>
+            <li>Check the output for this batch and click <strong>Transcribe</strong>. If you leave the screen, use <strong>View file progress</strong> on Home to return.</li>
+          </ol>
+          <p>If the results are marked temporary, copy or save them before clearing the list or quitting. They won’t appear in History.</p>
+        </section>
+        <section id="help">
+          <h2>Troubleshooting</h2>
+          <details>
+            <summary>I allowed access but nothing appears when I dictate.</summary>
+            <p>If Home says <strong>Shortcuts unavailable</strong>, look for <strong>Restart Siloquy</strong> on Home or in <strong>Settings → Permissions</strong>. Finish any recordings or downloads, then click it. If access starts working on its own, the button disappears. If you see <strong>Review permissions</strong>, check access there.</p>
+            <p>Try a sentence in a blank TextEdit document. If shortcuts are unavailable, <a href="#history">copy the text from History</a>. To investigate, open <strong>Settings → Permissions → Shortcut and paste diagnostics</strong>. You can also start dictation from the menu bar.</p>
+          </details>
+          <details>
+            <summary>Siloquy isn’t picking up my voice.</summary>
+            <p>Check <strong>System Settings → Sound → Input</strong> and choose the microphone you want. In <strong>Settings → Recording and microphone</strong>, follow the system input if you switch between your Mac and headphones.</p>
+          </details>
+          <details>
+            <summary>My language download hasn’t moved.</summary>
+            <p>Checking files and preparing the model can take a while. If the transfer stalls, check your connection and available disk space. During setup, click <strong>Cancel download</strong> to retry. In <strong>Languages</strong>, cancelling a Parakeet download stops it for every language sharing that model.</p>
+            <p>Chose <strong>Finish later</strong>? Open <strong>Languages</strong>, finish the download beside the language you chose and select it for dictation.</p>
+          </details>
+          <details>
+            <summary>My words appear but they aren’t translated.</summary>
+            <p>Check that Gemma has finished downloading in <strong>Writing tools</strong>. Make sure both languages are enabled. On Home, check the spoken language and select a different language as the output. <a href="#translate">See the Dutch example</a>.</p>
+          </details>
+          <details>
+            <summary>Where did my old settings go?</summary>
+            <p>The redesigned app focuses on Original, Refine wording and translation. Spoken triggers, custom prompts, Assistant, Power Mode and screen capture have been retired. Switch output on Home or while recording. To manage saved dictations, open History from Home or visit <strong>Settings → History and privacy</strong>.</p>
+          </details>
+          <p>Still stuck? Choose <strong>Help and Support → Contact support</strong> from Siloquy’s menu bar icon. The draft includes your Siloquy and macOS versions and a link to this section. You can also email <!--email_off--><a href="mailto:siloquy@jeunj.com">siloquy@jeunj.com</a><!--/email_off--> directly. Tell us what went wrong and leave out private dictations.</p>
+          <a class="more" href="#use">Back to using Siloquy <span aria-hidden="true">↑</span></a>
+        </section>
+      </article>
+    </div>
+  </div>
+  <div id="setup" class="for-setup">
+    <div class="guide-title">
+      <p class="eyebrow">Getting started · 1.0</p>
+      <h1>Set up <em>Siloquy.</em></h1>
+      <p class="lead">Install the app, choose how to paste and try a sentence.<br>Already set up? <a href="#shortcuts">See keyboard shortcuts</a></p>
+    </div>
+    <div class="reading">
+      <nav class="contents" aria-label="Setup">
+        <a href="#install">Install Siloquy</a>
+        <a href="#permissions">Permissions</a>
+        <a href="#languages">Languages</a>
+        <a href="#try-it">Try it</a>
+      </nav>
+      <article>
+        <section id="install">
+          <h2>Install Siloquy</h2>
+          <p>You’ll need a Mac with Apple silicon, macOS 14 or later and internet access for the initial downloads. Once the models are ready, you can dictate offline.</p>
+          <ol>
+            <li><a href="https://github.com/vmlrodrigues/Siloquy/releases/latest/download/Siloquy.dmg">Download Siloquy for Mac</a> and open <strong>Siloquy.dmg</strong>.</li>
+            <li>Drag <strong>Siloquy</strong> into <strong>Applications</strong>. Wait for the copy to finish, then eject the disk image in Finder.</li>
+            <li>Open <strong>Siloquy</strong> from Applications. Confirm <strong>Open</strong> if macOS asks, then click <strong>Get started</strong>.</li>
+          </ol>
+          <aside>Upgrading? Check the <a href="https://github.com/vmlrodrigues/Siloquy/releases/latest">latest version</a>. Quit Siloquy before replacing it in Applications. To revisit setup in 1.0, open <strong>Settings → Permissions → Set up dictation…</strong>.</aside>
+        </section>
+        <section id="permissions">
+          <h2>Permissions</h2>
+          <p>Click <strong>Allow microphone</strong> so Siloquy can hear you dictate. For keyboard shortcuts and automatic paste across apps, macOS requires a second permission. You can skip it and copy manually.</p>
+          <h3>Automatic paste</h3>
+          <p>With the cursor in your email or document, tap your shortcut, speak and tap again. Siloquy uses the clipboard briefly and sends <kbd>⌘</kbd><kbd>V</kbd> for you. You can adjust clipboard restoration under <strong>Settings → Recording and microphone</strong>.</p>
+          <p>To enable the shortcut and paste, open System Settings from Siloquy. Under <strong>Privacy &amp; Security</strong>, follow the steps for the pane you see.</p>
+          <details open>
+            <summary>System &amp; App Protection Override <small>macOS 27.3 and later</small></summary>
+            <p>Click <strong>Review the steps…</strong> if offered, then <strong>Open System Settings</strong>. The floating guide stays visible as you scroll the list and hides when you click in Settings. Siloquy keeps checking access.</p>
+            <ol>
+              <li>Click <strong>+</strong> below the list. Choose <strong>Siloquy</strong> under <strong>Recently Requested</strong>. If it’s missing, choose <strong>Choose App…</strong> and find it in Applications.</li>
+              <li>For dictation across apps, click <strong>Override System Protections</strong>. Some Macs call it <strong>Bypass System Protections</strong>. We recommend this for automatic paste. <strong>Choose Apps</strong> limits control to selected apps and leaves Siloquy’s global shortcuts and automatic paste off.</li>
+              <li>Full access lets an app control your Mac and access your data. Read each warning. If you agree, click <strong>OK</strong> for each one, then <strong>Allow System &amp; App Protection Override</strong>. Authenticate if asked.</li>
+            </ol>
+            <aside>Apple lists everything full access permits. Siloquy checks for your shortcuts and sends <kbd>⌘V</kbd> to paste. It doesn’t log what you type, scan messages or photos, read your browsing history or browse the web as you.</aside>
+            <p>Already chose <strong>Choose Apps</strong>? Click <strong>ⓘ</strong> beside Siloquy to review access. If the override is missing, remove Siloquy from the list with <strong>−</strong> and add it again.</p>
+            <p>Can’t find Siloquy? Click <strong>Copy path</strong> in Siloquy, press <kbd>⇧⌘G</kbd> in the file picker, paste and press Return.</p>
+          </details>
+          <details>
+            <summary>Device Control and Data Access <small>macOS 27.0–27.2</small></summary>
+            <p>Look for Siloquy in the list and turn it on. If it’s missing, click <strong>+</strong> and select Siloquy from Applications, or drag the app icon from the floating guide into the list. Authenticate if prompted.</p>
+          </details>
+          <details>
+            <summary>Accessibility <small>macOS 26 and earlier</small></summary>
+            <p>Turn on Siloquy in the list. If the app is missing, click <strong>+</strong> and select it from Applications or drag its icon from the guide. Authenticate if prompted.</p>
+          </details>
+          <p>When macOS confirms access, setup moves on to language selection. If you’re still waiting, click <strong>Check again</strong>. You can reopen Settings from Siloquy to bring the guide back. If you already approved full access, <strong>Continue setup while checking</strong> lets you choose a language while Siloquy waits.</p>
+          <h3>Manual copy</h3>
+          <p>Prefer to keep app control off? Choose <strong>Continue with manual copy</strong>. In everyday use, select <strong>Start dictation</strong> from the Siloquy menu bar icon, stop, choose <strong>Copy</strong> and paste with <kbd>⌘</kbd><kbd>V</kbd>. Change your mind anytime in <strong>Settings → Permissions</strong>.</p>
+          <details>
+            <summary>Why does macOS ask for so much access?</summary>
+            <p>Siloquy listens for your dictation shortcut while another app is active and sends the paste command to that app. Apple changed the controls for this in macOS 27.3. I’ve asked Apple whether Siloquy can qualify for its assistive technology entitlement. For now, manual copy lets you dictate without granting control of your Mac.</p>
+            <p><a href="https://support.apple.com/en-us/149699">Apple’s guide to managing access</a> · <a href="https://developer.apple.com/news/?id=oqng0zjk">What changed in macOS 27.3</a></p>
+          </details>
+        </section>
+        <section id="languages">
+          <h2>Languages</h2>
+          <p>Choose the language you’ll <em>speak</em>. Click <strong>Download &amp; continue</strong> or, if it’s already installed, <strong>Try dictation</strong>. Siloquy picks the speech model for you.</p>
+          <p>Parakeet checks for files, downloads what’s missing and prepares the model on your Mac. Checking and preparing can take a moment even when the transfer has finished.</p>
+          <details>
+            <summary>Which model does my language use?</summary>
+            <dl>
+              <dt>Parakeet V2</dt><dd>English</dd>
+              <dt>Parakeet V3</dt><dd>Portuguese (Portugal and Brazil), Dutch, Swedish and Russian</dd>
+              <dt>Whisper Large V3 Turbo</dt><dd>Afrikaans and Ukrainian</dd>
+              <dt>Apple Speech</dt><dd>French, German, Italian and Spanish, where supported on macOS 26 or later. Otherwise Siloquy uses Parakeet V3.</dd>
+            </dl>
+          </details>
+          <p>Later, open <strong>Languages → Add language</strong>. On Home, switch <strong>Dictation language</strong> before you start recording. Each language remembers your preferred output.</p>
+        </section>
+        <section id="try-it">
+          <h2>Try it</h2>
+          <p>On <strong>Give it a go</strong>, click <strong>Record</strong> or tap Right Command <kbd>⌘</kbd>. Say a sentence, then click <strong>Stop</strong> or tap again. Use the key shown if yours differs.</p>
+          <blockquote>Can we, um, can we move the meeting to Friday? Same time.</blockquote>
+          <p>This test uses your Mac’s current sound input and stays out of History. If your saved dictation microphone differs, both are shown above the recording. Your recording shortcut works here even with manual copy.</p>
+          <p>Want to try refinement here? Under <strong>Optional writing tools</strong>, download <strong>Gemma 4 E4B</strong>. Wait for it to finish, then click <strong>Refine wording</strong> and compare <strong>Original</strong> with <strong>Refined</strong>. On your next take, tap either Option <kbd>⌥</kbd> key while speaking to switch between them.</p>
+          <p>Ready to dictate? Click <strong>Start using Siloquy</strong>. Gemma can finish downloading in the background while you dictate.</p>
+          <details>
+            <summary>Where does Siloquy go when I close the window?</summary>
+            <p>On a fresh install, Siloquy stays in the menu bar and hides its Dock icon when you close the window. The recorder appears at the top of the screen. Change either setting in <strong>Settings → Recording and microphone → Appearance</strong>. Upgrading keeps your preferences.</p>
+            <p>To start Siloquy when you sign in, turn on <strong>Launch at Login</strong> in the menu bar menu.</p>
+          </details>
+          <aside><strong>Check automatic paste separately.</strong> After setup, open a blank TextEdit document and click inside it. Tap <kbd>Right ⌘</kbd>, say a sentence and tap again. Your text should appear at the cursor. Use the key shown on Home if yours differs.</aside>
+          <a class="more" href="#use">Learn the everyday shortcuts <span aria-hidden="true">→</span></a>
+        </section>
+      </article>
+    </div>
   </div>
 </main>
 <footer class="wrap">

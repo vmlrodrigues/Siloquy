@@ -13,8 +13,7 @@ struct WhisperModelCardView: View {
     var deleteAction: () -> Void
     var downloadAction: () -> Void
     private var isDownloading: Bool {
-        downloadProgress.keys.contains(model.name + "_main") || 
-        downloadProgress.keys.contains(model.name + "_coreml")
+        downloadProgress.keys.contains(model.name + "_main")
     }
     
     var body: some View {

@@ -1,4 +1,8 @@
-# How AI Enhancement Works
+# How AI Enhancement Worked in Siloquy 0.14.1
+
+> This technical note preserves the prompts and shortcuts from that release.
+> For the redesigned app, see [Refine and translate](guide.html#writing-tools)
+> and [Keyboard shortcuts](guide.html#shortcuts).
 
 What happens between finishing a sentence and the text appearing in the app you were
 typing into — which transcription model runs, which prompt is sent to the language

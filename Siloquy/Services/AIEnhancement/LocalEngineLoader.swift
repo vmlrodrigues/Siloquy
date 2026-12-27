@@ -3,51 +3,73 @@ import CryptoKit
 import LiteRTLM
 import os
 
-/// LiteRT reads process-wide experimental flags during initialize(), not in the
-/// Swift Engine initializer. Hold exclusive access across that actor hop (#70).
+/// Serialise native initialisation so concurrent requests cannot populate or
+/// repair the same on-disk model cache at once (#70).
 actor LocalEngineLoader {
     static let shared = LocalEngineLoader()
     // Bump alongside the pinned package: do not assume native caches remain
     // compatible across releases just because LiteRT's filenames stay the same.
-    static let runtimeVersion = "0.17.1"
+    static let runtimeVersion = "0.21.0"
 
-    enum Attempt: String, Sendable {
+    enum Attempt: String, Sendable, CaseIterable {
         case metalMTP, metal, cpu
+
+        func configuration(modelPath: String, cache: URL) throws -> EngineConfig {
+            try EngineConfig(
+                modelPath: modelPath,
+                backend: self == .cpu ? .cpu() : .gpu,
+                cacheDir: cache.path,
+                speculativeDecodingConfig: SpeculativeDecodingConfig(mode: self == .metalMTP ? .on : .off)
+            )
+        }
     }
 
     private var loading = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private let logger = Logger(subsystem: "com.victorrodrigues.siloquy", category: "LocalEngineLoader")
 
-    nonisolated static func cacheDirectory(root: URL, modelPath: String, attempt: Attempt) -> URL {
-        let path = URL(fileURLWithPath: modelPath).standardizedFileURL.path
-        let key = SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
+    nonisolated static var defaultCacheRoot: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(AppContainer.assetDirectory, isDirectory: true)
+            .appendingPathComponent("LiteRT-LM", isDirectory: true)
+    }
+
+    nonisolated private static func cacheDirectory(root: URL, identity: String, attempt: Attempt) -> URL {
+        let key = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
         return root.appendingPathComponent(runtimeVersion, isDirectory: true)
             .appendingPathComponent(attempt.rawValue, isDirectory: true)
             .appendingPathComponent(key, isDirectory: true)
     }
 
+    nonisolated static func cacheDirectory(root: URL, modelPath: String, attempt: Attempt) -> URL {
+        let url = URL(fileURLWithPath: modelPath).standardizedFileURL
+        if let file = LocalModelFile(url) {
+            return cacheDirectory(root: root, identity: file.cacheIdentity, attempt: attempt)
+        }
+        return cacheDirectory(root: root, identity: url.path, attempt: attempt)
+    }
+
+    #if SILOQUY_REDESIGN
+    /// Only this runtime's generated files, never the weights or a shared
+    /// installation. The file may have been replaced at its path already.
+    nonisolated static func removeCaches(for file: LocalModelFile, root: URL) {
+        for attempt in Attempt.allCases {
+            let cache = cacheDirectory(root: root, identity: file.cacheIdentity, attempt: attempt)
+            try? FileManager.default.removeItem(at: cache)
+        }
+    }
+    #endif
+
     func load(modelPath: String, cacheDirectory: String? = nil) async throws -> Engine {
-        let supportsMTP = Capabilities(modelPath: modelPath)?.hasSpeculativeDecodingSupport() ?? false
+        let supportsMTP = ModelInfo(modelPath: modelPath)?.llm?.hasSpeculativeDecodingSupport() ?? false
         let cacheRoot = cacheDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) }
-            ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent(AppContainer.assetDirectory, isDirectory: true)
-                .appendingPathComponent("LiteRT-LM", isDirectory: true)
+            ?? Self.defaultCacheRoot
         return try await load(supportsMTP: supportsMTP) { [logger] attempt in
             // A failed MTP initialization can leave incomplete cache files.
             // Normal Metal and CPU must not reuse that attempt's cache.
             let cache = Self.cacheDirectory(root: cacheRoot, modelPath: modelPath, attempt: attempt)
-            ExperimentalFlags.optIntoExperimentalAPIs()
-            ExperimentalFlags.enableSpeculativeDecoding = attempt == .metalMTP
-            // Leave a conservative default for any later initialization.
-            defer { ExperimentalFlags.enableSpeculativeDecoding = false }
-
             let engine = try await Self.withCacheRepair(at: cache) { directory in
-                let config = try EngineConfig(
-                    modelPath: modelPath,
-                    backend: attempt == .cpu ? .cpu() : .gpu,
-                    cacheDir: directory.path
-                )
+                let config = try attempt.configuration(modelPath: modelPath, cache: directory)
                 let engine = Engine(engineConfig: config)
                 try await engine.initialize()
                 return engine

@@ -9,6 +9,9 @@ class KeyablePanel: NSPanel {
 class NotchRecorderPanel: KeyablePanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+    #if SILOQUY_REDESIGN
+    var onPlacementChange: ((EmberPlacement) -> Void)?
+    #endif
 
     init(contentRect: NSRect) {
         let metrics = NotchRecorderPanel.calculateWindowMetrics()
@@ -45,6 +48,22 @@ class NotchRecorderPanel: KeyablePanel {
     }
 
     static func calculateWindowMetrics() -> (frame: NSRect, notchWidth: CGFloat, notchHeight: CGFloat) {
+        #if SILOQUY_REDESIGN
+        let screen = NSScreen.main
+        let bounds = screen?.frame ?? .zero
+        let cameraWidth: CGFloat
+        if let left = screen?.auxiliaryTopLeftArea, let right = screen?.auxiliaryTopRightArea {
+            cameraWidth = bounds.width - 2 * min(left.width, right.width)
+        } else {
+            cameraWidth = 0
+        }
+        let top = screen?.safeAreaInsets.top ?? 0
+        let height = top > 0 ? top : NSStatusBar.system.thickness
+        let size = EmberPlacement.notch(cameraWidth: cameraWidth, menuHeight: height).panelSize
+        let frame = NSRect(x: bounds.midX - size.width / 2, y: bounds.maxY - size.height,
+                           width: size.width, height: size.height)
+        return (frame, cameraWidth, height)
+        #else
         guard let screen = NSScreen.main else {
             return (NSRect(x: 0, y: 0, width: 280, height: 24), 280, 24)
         }
@@ -70,11 +89,19 @@ class NotchRecorderPanel: KeyablePanel {
 
         let frame = NSRect(x: xPosition, y: yPosition, width: totalWidth, height: maxContentHeight)
         return (frame, notchWidth, notchHeight)
+        #endif
+    }
+
+    private func positionPanel() {
+        let metrics = NotchRecorderPanel.calculateWindowMetrics()
+        setFrame(metrics.frame, display: true)
+        #if SILOQUY_REDESIGN
+        onPlacementChange?(.notch(cameraWidth: metrics.notchWidth, menuHeight: metrics.notchHeight))
+        #endif
     }
 
     func show() {
-        let metrics = NotchRecorderPanel.calculateWindowMetrics()
-        setFrame(metrics.frame, display: true)
+        positionPanel()
         orderFrontRegardless()
     }
 
@@ -85,8 +112,7 @@ class NotchRecorderPanel: KeyablePanel {
     @objc private func handleScreenParametersChange() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
             guard let self else { return }
-            let metrics = NotchRecorderPanel.calculateWindowMetrics()
-            self.setFrame(metrics.frame, display: true)
+            self.positionPanel()
         }
     }
 

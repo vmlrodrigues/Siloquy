@@ -57,6 +57,26 @@ struct DevShortcutRuntimeTests {
         }
     }
 
+    @Test func quitChordPassesThroughTheRecordingShortcut() async {
+        let source = ShortcutEventSource(usesGlobalTap: false)
+        let monitor = ShortcutMonitor(source: source)
+        defer { monitor.stop() }
+        let q = UInt16(kVK_ANSI_Q)
+        let command = UInt16(kVK_RightCommand)
+        let quit = Shortcut.key(keyCode: q, modifierFlags: .command)
+        #expect(ShortcutValidator.keyValidationError(for: quit, action: .primaryRecording) == .reservedBySystem)
+        var started = false
+        monitor.start(shortcuts: [.primaryRecording: .modifierOnly(keyCode: command, modifierFlags: .command)],
+                      interruptibleActions: [.primaryRecording], onKeyDown: { _, _ in started = true },
+                      onKeyUp: { _, _ in })
+        source.send(kind: .flagsChanged, keyCode: command, modifierFlags: .command, eventTime: 1)
+        #expect(!source.send(kind: .keyDown, keyCode: q, modifierFlags: .command, eventTime: 1.04))
+        #expect(!source.send(kind: .keyUp, keyCode: q, modifierFlags: .command, eventTime: 1.08))
+        source.send(kind: .flagsChanged, keyCode: command, modifierFlags: [], eventTime: 1.09)
+        await drainEvents()
+        #expect(!started)
+    }
+
     @Test func commandChordsNeverTurnAnIncidentalStartIntoDictation() async throws {
         let source = ShortcutEventSource(usesGlobalTap: false)
         let global = ShortcutMonitor(source: source)

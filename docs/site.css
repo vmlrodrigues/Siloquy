@@ -42,10 +42,10 @@ a, button, summary { -webkit-tap-highlight-color: transparent }
 nav { display: flex; align-items: center; gap: clamp(1.5rem, 3.4vw, 3rem); font-size: 15px; font-weight: 550 }
 nav a, .brand, .actions a, .more, .routes a { text-decoration: none }
 nav a { padding-block: 7px }
-.source { color: var(--muted) }
-.hero { display: grid; grid-template-columns: 50% 50%; align-items: center; padding-block: clamp(68px, 8vw, 115px) clamp(78px, 9vw, 128px) }
+.hero { display: grid; grid-template-columns: 50% 50%; align-items: center; padding-block: clamp(36px, 4vw, 62px) }
 .pitch { z-index: 1; min-width: 0 }
-.pitch .lead { max-width: min(39ch, 96%); text-wrap: pretty }
+.pitch .lead { max-width: min(43ch, 96%); text-wrap: pretty }
+.pitch .lead strong { white-space: nowrap; color: var(--ink) }
 .eyebrow { font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 10px; color: var(--muted) }
 .wave-mark { display: flex; align-items: center; gap: 3px; transform: rotate(12deg); height: 23px }
 .wave-mark i { background: var(--ember); width: 3px; height: 9px; border-radius: 3px }
@@ -59,12 +59,16 @@ h1 em, h2 em { color: var(--accent); letter-spacing: -.055em }
 h2 { font-size: clamp(38px, 4vw, 57px); line-height: 1.08 }
 p { color: var(--muted) }
 .lead { font-size: clamp(18px, 1.55vw, 21px); line-height: 1.5; letter-spacing: -.016em; max-width: 43ch }
-.actions, .primary, .download, .more { display: flex; align-items: center }
-.actions { flex-wrap: wrap; gap: 16px 26px; margin-top: 35px; font-size: 15px; font-weight: 600 }
-.primary { background: var(--ink); color: var(--paper); padding: 13px 24px; border-radius: 80px; gap: 20px }
-.primary:hover { background: var(--accent); color: var(--paper) }
+.actions, .primary, .more { display: flex; align-items: center }
+.actions { flex-wrap: wrap; gap: 16px 26px; margin-top: 28px; font-size: 15px; font-weight: 600 }
+.primary, .download { background: var(--ink); color: var(--paper); border-radius: 80px; white-space: nowrap }
+.primary { padding: 13px 24px; gap: 20px }
+.download { padding: 8px 17px; font-size: .95em; font-weight: 600 }
+.primary:hover, .download:hover { background: var(--accent); color: var(--paper) }
 .primary span, .more span { font-size: 21px; line-height: 1 }
-.download { gap: 7px; padding-block: 8px }
+.actions a { white-space: nowrap }
+.actions a:not(.primary) { padding-block: 10px }
+.actions a:not(.primary):hover { text-decoration: underline }
 .caption { margin-top: 19px; font-size: 13px }
 .art { width: 108%; margin-left: -2%; aspect-ratio: 1.26; position: relative; display: grid; place-items: center; isolation: isolate }
 .ribbon { width: 100%; height: 100%; color: var(--ember); opacity: .88; position: absolute; inset: 0; z-index: -1 }
@@ -73,6 +77,19 @@ p { color: var(--muted) }
 .keycap::before { content: ""; background: linear-gradient(95deg, #a32f0b, #cf400d 42%, #b62d0e 90%, #932d12); transform: translateY(9%); box-shadow: 0 11px 22px -6px #462a1b61 }
 .keycap > div { background: linear-gradient(135deg, #ff9056, #ff642a 42%, #f34313 94%); box-shadow: inset 0 2px 3px #ffffffa8, inset 1px -2px 2px #ff996747, 0 1px 1px #a1320947; display: grid; place-items: center }
 .keycap svg { width: 48%; color: #fffaf4; filter: drop-shadow(0 -2px 1px #95260855) }
+.quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--line); padding-block: 30px }
+.quick a { display: flex; align-items: baseline; gap: 15px; padding-inline: clamp(16px, 2.4vw, 38px); text-decoration: none }
+.quick a + a { border-left: 1px solid var(--line) }
+.quick a:first-child { padding-left: 0 }
+.quick a:last-child { padding-right: 0 }
+.quick kbd { flex-shrink: 0; font-size: 16px; padding: 3px 9px; border-radius: 8px }
+.quick span { font-size: 15px; line-height: 1.45; color: var(--muted); text-wrap: pretty }
+.quick strong { display: block; font-size: 18px; color: var(--ink); letter-spacing: -.02em; margin-bottom: 6px }
+.quick strong::after { content: " ↗"; color: var(--accent); font-weight: 400; font-size: .9em }
+.quick a:hover strong { color: var(--accent) }
+.copy { display: inline-block; background: var(--ink); color: var(--paper); font: 600 14px var(--sans); border: 0; padding: 12px 18px; border-radius: 24px; cursor: pointer; margin: 12px 10px 0 0 }
+.copy:hover { background: var(--accent); color: var(--paper) }
+#copy-feedback { font-size: 14px }
 .example, .start { border-top: 1px solid var(--line); display: grid; grid-template-columns: 44% 50%; justify-content: space-between; gap: 32px; align-items: center; padding-block: clamp(60px, 7vw, 100px) }
 .example h2, .start h2 { margin: 17px 0 24px }
 .example p, .start p { max-width: 42ch }
@@ -95,28 +112,42 @@ blockquote { font: 500 clamp(25px, 2.4vw, 36px)/1.22 var(--serif); letter-spacin
 .routes a::before, .contents a::before { content: counter(step, decimal-leading-zero); font: 500 13px ui-monospace, monospace; color: var(--accent) }
 footer { border-top: 1px solid var(--line); padding: 30px 0 42px; color: var(--muted) }
 footer, footer nav { font-size: 14px }
-footer nav { gap: 23px; flex-shrink: 0 }
+footer p { text-wrap: balance }
+footer nav { flex-shrink: 0; gap: 10px 21px; flex-wrap: wrap }
 
-/* Getting started */
+/* Use the same offline guide and fragment links for both paths. Older browsers
+   that don't support :has show both chapters in reading order. */
+@supports selector(:has(*)) {
+  .guide:has(#setup:target, #setup :target) .for-use,
+  .guide:not(:has(#setup:target, #setup :target)) .for-setup { display: none }
+}
 .guide .wrap { max-width: 1070px }
-.guide-title { padding: 72px 0 60px }
-.guide-title h1 { font-size: clamp(60px, 7.5vw, 96px); margin: 15px 0 23px }
+.guide .mast { position: sticky; z-index: 3; top: 0; background: var(--paper); padding-block: 15px }
+.guide .mast [aria-current] { color: var(--accent) }
+.guide :is(main, div, section, h2, h3, p)[id] { scroll-margin-top: 78px }
+.guide :is(a, summary, button) { scroll-margin-top: 90px }
+.guide-title { padding: 40px 0 36px }
+.guide-title h1 { font-size: clamp(54px, 6.3vw, 82px); margin: 12px 0 18px }
 .guide-title p { max-width: 53ch }
+.guide-title a { display: inline-block; color: var(--accent) }
 .reading { display: grid; grid-template-columns: 24% minmax(0, 68%); justify-content: space-between; border-top: 1px solid var(--line) }
-.contents { position: sticky; top: 25px; align-self: start; display: grid; gap: 2px; padding-block: 47px }
+.topics { display: none }
+.contents { position: sticky; top: 78px; align-self: start; display: grid; gap: 2px; padding-block: 30px }
 .contents a { gap: 13px; line-height: 1.35; font-weight: 500; padding: 10px 0 }
 .contents a::before { color: var(--muted); font-size: 12px }
 .contents [aria-current], .contents [aria-current]::before { color: var(--accent); font-weight: 680 }
 article { max-width: 70ch; overflow-wrap: anywhere }
-article section { padding: 55px 0 64px }
+article section { padding: 37px 0 44px }
 article section + section { border-top: 1px solid var(--line) }
 article h2 { font-size: clamp(36px, 3.5vw, 48px); margin-bottom: 21px; letter-spacing: -.045em }
 h3 { margin: 30px 0 10px; font: 650 21px/1.3 var(--sans); letter-spacing: -.025em }
 article p, article li, article dd { color: var(--muted) }
-article p + p, article ol, article ol + p, article details + p, article dl + p, article p + details, article aside + p { margin-top: 18px }
+article p + p, article ol, article ol + p, article details + p, article dl + p, article p + details, article aside + p, article aside + details, article h3 + dl { margin-top: 18px }
 article strong, article summary, article dt { font-weight: 600; color: var(--ink) }
 article a { color: var(--accent) }
 article a:hover { text-decoration-thickness: 2px }
+.examples-links { flex-wrap: wrap; gap: 0 28px; margin-top: 12px }
+.examples-links a { display: inline-block; padding-block: 10px; text-decoration: underline }
 article ol { padding-left: 1.45em }
 article li { padding-left: .35em; margin-bottom: 12px }
 article li::marker { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums }
@@ -132,15 +163,24 @@ summary::after { content: "+"; position: absolute; top: 50%; right: 6px; transfo
 details[open] > summary::after { content: "−" }
 summary small { font-size: 14px; font-weight: 450; display: block; color: var(--muted); margin-top: 3px }
 dl { display: grid; grid-template-columns: minmax(105px, 32%) 1fr; gap: 14px 24px }
-.keys { margin: 25px 0; grid-template-columns: max-content 1fr }
+.keys { margin: 22px 0; grid-template-columns: max-content minmax(0, 1fr); gap: 17px 22px }
+.keys dt { white-space: nowrap }
 kbd { display: inline-block; font: 550 .88em/1.45 var(--sans); border: 1px solid var(--line); border-bottom-width: 2px; background: var(--panel); color: var(--ink); padding: 1px 6px; border-radius: 6px }
 kbd + kbd { margin-left: 3px }
 
+@media (min-width: 741px) and (max-height: 820px) {
+  .mast { padding-block: 14px }
+  .hero { padding-block: 28px }
+  .hero h1 { font-size: clamp(63px, min(7.6vw, 12vh), 94px); margin-block: 20px }
+  .art { max-width: 74vh; justify-self: center }
+  .quick { padding-block: 22px }
+}
 @media (max-width: 1070px) {
   .wrap { width: 89% }
   .hero { grid-template-columns: 53% 47% }
   .actions { font-size: 14px; column-gap: 17px }
   .primary { padding: 13px 18px; gap: 12px }
+  .quick a { flex-direction: column; gap: 12px }
   .sample { padding: 27px }
   .choices button { padding: 10px 12px }
   .reading { grid-template-columns: 26% minmax(0, 69%) }
@@ -148,9 +188,15 @@ kbd + kbd { margin-left: 3px }
 }
 @media (max-width: 880px) {
   .reading { display: block }
+  .topics { display: flex; align-items: center; justify-content: space-between; width: 100%; background: none; border: 0; padding: 13px 0; color: var(--accent); font: 600 15px var(--sans); cursor: pointer }
+  .topics::after { content: "+"; font-size: 22px }
+  .topics[aria-expanded="true"]::after { content: "−" }
+  .topics:not([hidden])[aria-expanded="false"] + .contents { display: none }
+  .topics:not([hidden]) + .contents + article { border-top: 1px solid var(--line) }
+  .topics:not([hidden]) + .contents { padding-top: 0; border-bottom: 0 }
   .contents { grid-template-columns: 1fr 1fr; position: static; padding: 22px 0; border-bottom: 1px solid var(--line) }
   .contents [aria-current] { color: inherit; font-weight: 500 }
-  .guide-title { padding: 50px 0 34px }
+  .guide-title { padding: 34px 0 28px }
   .actions { gap: 9px; align-items: flex-start; flex-direction: column }
   .caption { margin-top: 8px }
   .primary { gap: 18px; padding-inline: 22px }
@@ -161,9 +207,15 @@ kbd + kbd { margin-left: 3px }
 }
 @media (max-width: 740px) {
   .hero, .example, .start { display: flex; flex-direction: column; align-items: stretch; gap: 30px; padding-block: 48px }
-  .hero { padding-bottom: 8px; gap: 15px }
-  .art { width: 100%; margin: 0; max-width: 450px; align-self: center; aspect-ratio: 1.54 }
-  .hero h1 { font-size: clamp(52px, 13.7vw, 85px); margin: 18px 0 21px }
+  .hero { padding-block: 32px 26px; gap: 0; position: relative }
+  .art { width: 32%; margin: 0; position: absolute; right: -4%; top: 65px; aspect-ratio: 1.26 }
+  .quick { display: block; padding-block: 6px }
+  .quick a { display: grid; grid-template-columns: 92px 1fr; justify-items: start; gap: 10px; padding: 15px 0 }
+  .quick a + a { border-left: none; border-top: 1px solid var(--line) }
+  .quick strong { margin-bottom: 2px; font-size: 17px }
+  .quick span { font-size: 14px }
+  .quick kbd { font-size: 14px }
+  .hero h1 { font-size: min(12.5vw, 85px); margin: 18px 0 21px }
   .lead { font-size: 18px }
   .pitch .lead { max-width: 40ch }
   .actions { flex-direction: row; align-items: center; column-gap: 20px; margin-top: 25px }
@@ -171,15 +223,15 @@ kbd + kbd { margin-left: 3px }
   .mast { padding: 16px 0 }
   .brand { font-size: 21px; gap: 4px }
   .brand img { width: 39px; height: 39px }
-  .mast .source { display: none }
   nav { gap: 17px; font-size: 14px }
   footer { align-items: flex-start; flex-direction: column; gap: 10px }
+  footer nav { font-size: 13px; column-gap: 14px }
   .sample { padding: 25px }
   .example h2, .start h2 { margin: 13px 0 16px }
   .more { margin-top: 17px }
   .routes a { font-size: 18px }
-  .guide-title h1 { font-size: clamp(48px, 10.4vw, 75px) }
-  article section { padding: 39px 0 44px }
+  .guide-title h1 { font-size: clamp(44px, 10.4vw, 75px) }
+  article section { padding: 30px 0 34px }
   article, .example p, .start p { font-size: 16px }
   .contents a { font-size: 14px; padding-right: 8px }
   .keys { gap: 16px }
@@ -187,36 +239,52 @@ kbd + kbd { margin-left: 3px }
   dl:not(.keys) dd + dt { margin-top: 14px }
   .guide-title .lead { max-width: 36ch }
 }
+@media (max-width: 600px) {
+  .guide .mast nav { gap: 14px; font-size: 13px }
+  .download { padding-inline: 12px }
+  .download span { display: none }
+}
 @media (max-width: 490px) {
+  .guide .brand span { display: none }
   .mast { gap: 10px }
   .mast nav { gap: 14px; font-size: 13px }
   .mast .brand { font-size: 20px }
   .mast .brand img { width: 34px; height: 34px }
   .actions { column-gap: 14px; font-size: 13px }
   .primary { padding: 12px 16px; gap: 9px }
-  .download { gap: 5px }
-  .download svg { width: 15px }
+  .art { top: 63px }
   .caption { font-size: 12px }
   .sample { padding: 20px 16px }
   .choices button { padding: 10px 9px }
   .sample p { font-size: 14px }
   .contents a { gap: 7px; font-size: 13px }
   .contents a::before { font-size: 11px }
-  .guide-title { padding: 38px 0 27px }
+  .guide-title { padding: 26px 0 23px }
   .guide-title .lead { font-size: 17px }
-  .keys { grid-template-columns: auto 1fr; gap: 16px 13px }
+  .keys { gap: 16px 13px }
   aside { padding: 12px 16px }
 }
 @media (max-width: 385px) {
-  .actions { flex-direction: column; align-items: flex-start; gap: 7px }
-  .caption { margin-top: 4px }
+  .guide .mast { width: 94%; gap: 4px }
+  .guide .download { padding-inline: 9px }
+  .actions { gap: 9px; margin-top: 17px }
+  .primary { padding-inline: 13px }
+  .hero { padding-block: 23px 18px }
+  .hero h1 { margin-block: 12px 16px }
+  .art { top: 49px }
+  .lead { font-size: 16px }
+  .caption { font-size: 11px; margin-top: 10px }
+  .pitch .eyebrow { font-size: 12px }
+  footer nav { font-size: 12px; column-gap: 10px }
+  .quick a { grid-template-columns: 82px 1fr }
+  .quick kbd { padding-inline: 6px }
   .choices { gap: 1px }
   .choices button { font-size: 12px; padding: 10px 7px }
   .contents a::before { display: none }
-  .mast nav { gap: 10px; font-size: 12px }
+  .mast nav, .guide .mast nav { gap: 10px; font-size: 12px }
   .mast .brand { font-size: 18px }
 }
-@media (max-height: 500px) {
+@media (max-height: 550px) {
   .contents { position: static }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -227,7 +295,8 @@ kbd + kbd { margin-left: 3px }
 @media print {
   .contents, .mast nav, .skip, .actions, .keycap, .choices, .art { display: none }
   .wrap { width: auto }
-  .hero, .example, .reading, .start { display: block }
+  .hero, .example, .reading, .start, .quick { display: block }
+  .guide .mast { position: static }
   details::details-content { display: block; content-visibility: visible }
   .sample [hidden] { display: block !important }
 }

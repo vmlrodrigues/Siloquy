@@ -5,18 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Dictate, refine and translate on your Mac. Siloquy is free, open source and works offline after setup.">
   <title>Siloquy — Dictation for Mac</title>
-  <link rel="icon" href="siloquy.svg">
-  <link rel="stylesheet" href="site.css">
-  <script defer src="site.js"></script>
+  <link rel="icon" href="siloquy.svg?v=38631f8d7f">
+  <link rel="stylesheet" href="site.css?v=8e9760ce8e">
+  <script defer src="site.js?v=23774a9cf5"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="mast wrap">
-  <a class="brand" href="index.html"><img src="siloquy.svg" width="46" height="46" alt="">Siloquy</a>
+  <a class="brand" href="index.html"><img src="siloquy.svg?v=38631f8d7f" width="46" height="46" alt="">Siloquy</a>
   <nav aria-label="Main">
-    <a href="#examples">Examples</a>
-    <a href="guide.html">Getting started</a>
-    <a class="source" href="https://github.com/vmlrodrigues/Siloquy">GitHub <span aria-hidden="true">↗</span></a>
+    <a href="guide.html">Using Siloquy</a>
+    <a href="guide.html#setup">Setup</a>
+    <a href="guide.html#help">Help</a>
   </nav>
 </header>
 <main id="main">
@@ -24,12 +24,12 @@
     <div class="pitch">
       <p class="eyebrow"><span class="wave-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span> On-device dictation for Mac</p>
       <h1>Speak freely.<br><em>Type less.</em></h1>
-      <p class="lead">Dictate into the app you’re using. Keep your own words, refine a rough thought or translate it, all on your Mac.</p>
+      <p class="lead">Click where you’d like to type. Tap <strong>Right Command&nbsp;⌘</strong> to dictate, then tap again to paste.</p>
       <div class="actions">
-        <a class="primary" href="guide.html">Getting started <span aria-hidden="true">→</span></a>
-        <a class="download" href="https://github.com/vmlrodrigues/Siloquy/releases/latest/download/Siloquy.dmg"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M10 2v11m-4-4 4 4 4-4M3 13v4h14v-4"/></svg> Download public release</a>
+        <a class="primary" href="https://github.com/vmlrodrigues/Siloquy/releases/latest/download/Siloquy.dmg">Download for Mac <span aria-hidden="true">↓</span></a>
+        <a href="guide.html#shortcuts">Keyboard shortcuts <span aria-hidden="true">→</span></a>
       </div>
-      <p class="caption">Apple silicon · macOS 14 or later · Free and open source</p>
+      <p class="caption">Apple silicon · macOS 14+ · Free and open source</p>
     </div>
     <div class="art" aria-hidden="true">
       <svg class="ribbon" viewBox="0 0 420 350" preserveAspectRatio="none">
@@ -49,11 +49,25 @@
     </div>
   </section>
 
+  <section class="quick wrap" aria-label="Dictation shortcuts">
+    <a href="guide.html#shortcuts">
+      <kbd>Right ⌘</kbd>
+      <span><strong>Dictate</strong>Tap to start and stop, or hold to talk.</span>
+    </a>
+    <a href="guide.html#writing-tools">
+      <kbd>Option ⌥</kbd>
+      <span><strong>Switch output</strong>Tap while speaking to switch writing tools on or off.</span>
+    </a>
+    <a href="guide.html#paste-last">
+      <kbd aria-label="Shift Command R">⇧⌘R</kbd>
+      <span><strong>Paste last result</strong>Click in another field and paste again.</span>
+    </a>
+  </section>
   <section class="example wrap" id="examples" aria-labelledby="example-title">
     <div>
       <p class="eyebrow">A dictation example</p>
       <h2 id="example-title">One thought.<br><em>Three ways to write it.</em></h2>
-      <p>Keep your original wording, or download the optional writing tools to refine a sentence or translate it.</p>
+      <p>Try the same sentence three ways. Refine and translate with the optional Gemma download. Everything runs on your Mac.</p>
       <a class="more" href="guide.html#writing-tools">How writing tools work <span aria-hidden="true">→</span></a>
     </div>
     <div class="sample">
@@ -65,24 +79,24 @@
       <div aria-live="polite" aria-atomic="true">
         <div id="original">
           <blockquote>Can we, um, can we move the meeting to Friday? Same time.</blockquote>
-          <p>The original keeps your words, including the false start.</p>
+          <p>Choose Original on Home to keep your wording, including the false start.</p>
         </div>
         <div id="refined">
           <blockquote>Can we move the meeting to Friday at the same time?</blockquote>
-          <p>The refined version removes the hesitation and repetition.</p>
+          <p>Press <kbd>⌘1</kbd> while recording to refine just this sentence.</p>
         </div>
         <div id="translated">
           <blockquote lang="pt-PT">Podemos passar a reunião para sexta-feira à mesma hora?</blockquote>
-          <p>The same request in Portuguese.</p>
+          <p>With Portuguese added, keep English as your spoken language and choose Translate to Portuguese.</p>
         </div>
       </div>
     </div>
   </section>
   <section class="start wrap" aria-labelledby="start-title">
-    <div><p class="eyebrow">Inside the 0.19 beta</p>
-      <h2 id="start-title">Your first dictation.</h2>
-      <p>Use the installer you received for the beta. The public download is the current stable version and has a different setup.</p>
-      <a class="more" href="guide.html">Read the full setup guide <span aria-hidden="true">→</span></a>
+    <div><p class="eyebrow">Getting started</p>
+      <h2 id="start-title">Set up Siloquy.</h2>
+      <p>This guide covers Siloquy 1.0. Check the <a href="https://github.com/vmlrodrigues/Siloquy/releases/latest">release notes</a> for the version available now.</p>
+      <a class="more" href="https://github.com/vmlrodrigues/Siloquy/releases/latest/download/Siloquy.dmg">Download for Mac <span aria-hidden="true">↓</span></a>
     </div>
     <ol class="routes">
       <li><a href="guide.html#install">Install Siloquy</a></li>
@@ -93,8 +107,8 @@
   </section>
 </main>
 <footer class="wrap">
-  <p>Siloquy by Victor Rodrigues · Built on <a href="https://github.com/Beingpax/VoiceInk">VoiceInk</a> by Prakash Joshi Pax.</p>
-  <nav aria-label="Footer"><a href="guide.html#help">Help</a><a href="https://github.com/vmlrodrigues/Siloquy/releases">Releases</a><a href="https://github.com/vmlrodrigues/Siloquy/blob/main/LICENSE">GPL v3</a></nav>
+  <p>Siloquy by Victor Rodrigues. Thanks to Prakash Joshi Pax for making <a href="https://github.com/Beingpax/VoiceInk">VoiceInk</a> open source and giving Siloquy its start.</p>
+  <nav aria-label="Footer"><!--email_off--><a href="mailto:siloquy@jeunj.com">Support</a><!--/email_off--><a href="https://github.com/vmlrodrigues/Siloquy">GitHub ↗</a><a href="https://github.com/vmlrodrigues/Siloquy/releases">Releases</a><a href="https://github.com/vmlrodrigues/Siloquy/blob/main/LICENSE">GPL v3</a></nav>
 </footer>
 </body>
 </html>

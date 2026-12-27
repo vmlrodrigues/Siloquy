@@ -21,6 +21,9 @@ struct PerformanceAnalyzer {
         let id = UUID()
         let name: String
         let fileCount: Int
+        var transcriptCountLabel: String {
+            fileCount == 1 ? "1 transcript" : "\(fileCount.formatted()) transcripts"
+        }
         let totalProcessingTime: TimeInterval
         let avgProcessingTime: TimeInterval
         let avgAudioDuration: TimeInterval
@@ -332,7 +335,7 @@ struct TranscriptionModelCard: View {
 
                 Spacer()
                 
-                Text("\(modelStat.fileCount) transcripts")
+                Text(modelStat.transcriptCountLabel)
                     .font(.subheadline)
                     .foregroundColor(.secondary)
             }
@@ -397,7 +400,7 @@ struct EnhancementModelCard: View {
 
                 Spacer()
                 
-                Text("\(modelStat.fileCount) transcripts")
+                Text(modelStat.transcriptCountLabel)
                     .font(.subheadline)
                     .foregroundColor(.secondary)
             }

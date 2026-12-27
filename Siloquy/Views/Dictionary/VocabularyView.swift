@@ -167,6 +167,8 @@ struct VocabularyWordView: View {
             Text(item.word)
                 .font(.system(size: 13))
                 .lineLimit(1)
+                .truncationMode(.middle)
+                .help(item.word)
                 .foregroundColor(.primary)
 
             Button(action: onDelete) {
@@ -176,6 +178,7 @@ struct VocabularyWordView: View {
                     .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.borderless)
+            .fixedSize()
             .help("Remove word")
             .accessibilityLabel("Remove \(item.word) from vocabulary")
             .onHover { hover in

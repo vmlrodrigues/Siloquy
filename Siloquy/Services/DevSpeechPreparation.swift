@@ -38,13 +38,20 @@ struct DevSpeechPreparation: Identifiable {
         return plan
     }
 
-    // The speech catalogue reports approximate sizes. Allow for temporary
-    // copies while installing one at a time. Apple manages its own storage.
+    // Include all files in the transfer. Apple manages its own storage.
     var estimatedBytes: Int64 {
         guard requiresDownload else { return 0 }
-        if let speech = model as? FluidAudioModel { return speech.name == DictationLanguage.parakeetV3 ? 494 << 20 : 474 << 20 }
-        if let speech = model as? WhisperModel { return speech.estimatedBytes }
+        if let speech = model as? FluidAudioModel {
+            guard speech.name == DictationLanguage.parakeetV3 else { return ParakeetRevision.englishDownloadBytes }
+            return ParakeetRevision.multilingualDownloadBytes
+        }
+        if let speech = model as? WhisperModel { return WhisperRevision.named(speech.name)?.downloadBytes ?? 0 }
         return 0
+    }
+
+    var downloadSize: String? {
+        guard estimatedBytes > 0 else { return nil }
+        return LocalModel.formattedSize(estimatedBytes)
     }
 
     static func spaceNeeded(for plan: [Self]) -> Int64 {
@@ -95,18 +102,6 @@ struct DevSpeechPreparation: Identifiable {
             #else
             throw VoiceInkEngineError.modelLoadFailed
             #endif
-        }
-    }
-}
-
-extension WhisperModel {
-    var estimatedBytes: Int64 {
-        switch name {
-        case "ggml-large-v3-turbo-q5_0": 547 << 20
-        case "ggml-large-v3-turbo": 1_500 << 20
-        case "ggml-large-v2", "ggml-large-v3": 2_900 << 20
-        case "ggml-base", "ggml-base.en": 142 << 20
-        default: 75 << 20
         }
     }
 }

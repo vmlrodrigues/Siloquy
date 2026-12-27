@@ -24,6 +24,16 @@ enum SiloquyLaunch {
             app.run()
             return
         }
+        #if SILOQUY_REDESIGN
+        if CommandLine.arguments.contains("--test-parakeet") {
+            ParakeetTrialApp.main()
+            return
+        }
+        if CommandLine.arguments.contains("--preview-model-updates") {
+            ModelUpdatePreviewApp.main()
+            return
+        }
+        #endif
         #endif
         VoiceInkApp.main()
     }
@@ -80,6 +90,7 @@ struct VoiceInkApp: App {
 
         AppDefaults.registerDefaults()
         #if SILOQUY_REDESIGN
+        ModelUpdateNotice.registerInstall(in: .standard, returning: DevUpgrade.isReturning())
         DevUpgrade.begin(in: .standard, domain: bundleID)
         SetupProgress.registerDevDefaults(in: .standard)
         #endif
@@ -222,6 +233,12 @@ struct VoiceInkApp: App {
             recordingShortcutManager.setOnboardingActive(!SetupProgress.isComplete)
         }
         _setupLaunch = StateObject(wrappedValue: launch)
+        let idle: @MainActor () -> Bool = {
+            SetupProgress.isComplete && !launch.checking && !languages.recorderBusy &&
+                !languages.isPreparingOffline && !AudioTranscriptionManager.shared.isProcessingAudio
+        }
+        aiService.gemmaService.isIdle = idle
+        fluidAudioModelManager.isIdle = idle
         recordingShortcutManager.setOnboardingActive(launch.checking || !SetupProgress.isComplete)
         #endif
         _recordingShortcutManager = StateObject(wrappedValue: recordingShortcutManager)
@@ -242,9 +259,6 @@ struct VoiceInkApp: App {
         _prewarmService = StateObject(wrappedValue: prewarmService)
 
         appDelegate.menuBarManager = menuBarManager
-        #if SILOQUY_REDESIGN
-        appDelegate.setupLaunch = launch
-        #endif
 
         // Ensure no lingering recording state from previous runs
         Task {
@@ -413,8 +427,6 @@ struct VoiceInkApp: App {
                         if !UserDefaults.standard.bool(forKey: "IsTranscriptionCleanupEnabled") {
                             audioCleanupManager.startAutomaticCleanup(modelContext: container.mainContext)
                         }
-                        #endif
-
                         // Process any pending open-file request now that the main ContentView is ready.
                         if let pendingURL = appDelegate.pendingOpenFileURL {
                             NotificationCenter.default.post(name: .navigateToDestination, object: nil, userInfo: ["destination": "Transcribe Audio"])
@@ -423,6 +435,7 @@ struct VoiceInkApp: App {
                             }
                             appDelegate.pendingOpenFileURL = nil
                         }
+                        #endif
                     }
                     .background(WindowAccessor(setup: false))
                     .onReceive(NotificationCenter.default.publisher(for: .replaySetup)) { notification in
@@ -502,7 +515,7 @@ struct VoiceInkApp: App {
 
             #if SILOQUY_REDESIGN
             CommandGroup(replacing: .help) {
-                Link("Siloquy Help", destination: SiloquyGuide.install.url)
+                Link("Siloquy Help", destination: SiloquyGuide.use.url)
                     .keyboardShortcut("?", modifiers: .command)
             }
             CommandGroup(replacing: .appSettings) {

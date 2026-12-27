@@ -68,6 +68,7 @@ struct DevUpgradeView: View {
         .background(Color.siloquyPaper)
         .foregroundStyle(Color.siloquyInk)
         .tint(Color.siloquyAccent)
+        .focusEffectDisabled()
     }
 
     private var changesLink: some View {

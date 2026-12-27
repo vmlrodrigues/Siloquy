@@ -12,6 +12,7 @@
 		D637FFBA4F637F9A1282ED12 /* site.css in Resources */ = {isa = PBXBuildFile; fileRef = D637FFBA4F637F9A1282ED02 /* site.css */; };
 		D637FFBA4F637F9A1282ED13 /* site.js in Resources */ = {isa = PBXBuildFile; fileRef = D637FFBA4F637F9A1282ED03 /* site.js */; };
 		D637FFBA4F637F9A1282ED14 /* siloquy.svg in Resources */ = {isa = PBXBuildFile; fileRef = D637FFBA4F637F9A1282ED04 /* siloquy.svg */; };
+		D637FFBA4F637F9A1282ED15 /* dictate-to-ai.html in Resources */ = {isa = PBXBuildFile; fileRef = D637FFBA4F637F9A1282ED05 /* dictate-to-ai.html */; };
 		E1342C1F2EB4844800CED8A2 /* Atomics in Frameworks */ = {isa = PBXBuildFile; productRef = E1342C1E2EB4844800CED8A2 /* Atomics */; };
 		E161D4A12F41ECB90086F83D /* CloudKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E161D4A02F41ECB90086F83D /* CloudKit.framework */; };
 		E1ADD45A2CC5352A00303ECB /* LaunchAtLogin in Frameworks */ = {isa = PBXBuildFile; productRef = E1ADD4592CC5352A00303ECB /* LaunchAtLogin */; };
@@ -64,6 +65,7 @@
 		D637FFBA4F637F9A1282ED02 /* site.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = site.css; sourceTree = "<group>"; };
 		D637FFBA4F637F9A1282ED03 /* site.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = site.js; sourceTree = "<group>"; };
 		D637FFBA4F637F9A1282ED04 /* siloquy.svg */ = {isa = PBXFileReference; lastKnownFileType = image.svg; path = siloquy.svg; sourceTree = "<group>"; };
+		D637FFBA4F637F9A1282ED05 /* dictate-to-ai.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = "dictate-to-ai.html"; sourceTree = "<group>"; };
 		E11473B02CBE0F0A00318EE4 /* Siloquy.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Siloquy.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E11473C32CBE0F0B00318EE4 /* VoiceInkTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = VoiceInkTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		E11473CD2CBE0F0B00318EE4 /* VoiceInkUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = VoiceInkUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -134,6 +136,7 @@
 				D637FFBA4F637F9A1282ED02 /* site.css */,
 				D637FFBA4F637F9A1282ED03 /* site.js */,
 				D637FFBA4F637F9A1282ED04 /* siloquy.svg */,
+				D637FFBA4F637F9A1282ED05 /* dictate-to-ai.html */,
 			);
 			path = docs;
 			sourceTree = "<group>";
@@ -315,6 +318,7 @@
 				D637FFBA4F637F9A1282ED12 /* site.css in Resources */,
 				D637FFBA4F637F9A1282ED13 /* site.js in Resources */,
 				D637FFBA4F637F9A1282ED14 /* siloquy.svg in Resources */,
+				D637FFBA4F637F9A1282ED15 /* dictate-to-ai.html in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -501,7 +505,7 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 1.0.0;
 				DEVELOPMENT_ASSET_PATHS = "\"Siloquy/Preview Content\"";
 				DEVELOPMENT_TEAM = 9N354A3UZK;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -516,7 +520,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.9;
+				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.victorrodrigues.siloquy.dev;
 				PRODUCT_NAME = Siloquy;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG ENABLE_NATIVE_SPEECH_ANALYZER $(inherited)";
@@ -535,7 +539,7 @@
 				CODE_SIGN_IDENTITY = "Developer ID Application: Victor Rodrigues (9N354A3UZK)";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 1.0.0;
 				DEVELOPMENT_ASSET_PATHS = "\"Siloquy/Preview Content\"";
 				DEVELOPMENT_TEAM = 9N354A3UZK;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -550,7 +554,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.9;
+				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.victorrodrigues.siloquy;
 				PRODUCT_NAME = Siloquy;
 				PROVISIONING_PROFILE_SPECIFIER = "2300f085-37f9-4fad-bcb9-977048445ad2";
@@ -699,7 +703,7 @@
 			repositoryURL = "https://github.com/google-ai-edge/LiteRT-LM";
 			requirement = {
 				kind = exactVersion;
-				version = 0.17.1;
+				version = 0.21.0;
 			};
 		};
 		E1D7EF972E35E16C00640029 /* XCRemoteSwiftPackageReference "mediaremote-adapter" */ = {
