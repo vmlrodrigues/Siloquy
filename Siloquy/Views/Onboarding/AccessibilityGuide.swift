@@ -12,6 +12,7 @@ extension Notification.Name {
 final class AccessibilityGuide: ObservableObject {
     @Published private(set) var requested = false
     @Published private(set) var settingsUnavailable = false
+    @Published var unavailablePane: PrivacyPane?
     @Published var showingSteps = false
     @Published private(set) var previewed: Bool
     private let defaults: UserDefaults
@@ -80,8 +81,32 @@ final class AccessibilityGuide: ObservableObject {
         // On 27.3 a user-initiated request can put this exact build in the
         // + menu's Recently Requested section. Choose App… remains available.
         if access.pane == .protectionOverride && !access.trusted { requestListing() }
+        return openPrivacySettings("Accessibility", using: open)
+    }
+
+    enum PrivacyPane: String, Identifiable {
+        case microphone = "Microphone"
+        case inputMonitoring = "ListenEvent"
+
+        var id: String { rawValue }
+        var instructions: String {
+            switch self {
+            case .microphone:
+                return "Go to System Settings → Privacy & Security → Microphone and turn on \(AppContainer.displayName)."
+            case .inputMonitoring:
+                return "Go to System Settings → Privacy & Security → Input Monitoring and add \(AppContainer.displayName)."
+            }
+        }
+    }
+
+    func openSettings(_ pane: PrivacyPane, using open: (URL) -> Bool = { NSWorkspace.shared.open($0) }) {
+        hideGuide()
+        unavailablePane = Self.openPrivacySettings(pane.rawValue, using: open) ? nil : pane
+    }
+
+    private static func openPrivacySettings(_ section: String, using open: (URL) -> Bool) -> Bool {
         for pane in ["com.apple.settings.PrivacySecurity.extension", "com.apple.preference.security"] {
-            if let url = URL(string: "x-apple.systempreferences:\(pane)?Privacy_Accessibility"), open(url) {
+            if let url = URL(string: "x-apple.systempreferences:\(pane)?Privacy_\(section)"), open(url) {
                 return true
             }
         }

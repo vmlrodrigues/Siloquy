@@ -787,6 +787,44 @@ struct AccessibilityGuideTests {
         #expect(!failed)
     }
 
+    @Test func privacyButtonsTryTheModernPaneBeforeTheLegacyPane() {
+        let guide = AccessibilityGuide()
+        for (pane, key) in [(AccessibilityGuide.PrivacyPane.microphone, "Microphone"),
+                            (.inputMonitoring, "ListenEvent")] {
+            let urls = [
+                "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_\(key)",
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_\(key)"
+            ]
+            for success in 1...2 {
+                var attempts = [String]()
+                guide.openSettings(pane) {
+                    attempts.append($0.absoluteString)
+                    return attempts.count == success
+                }
+                #expect(attempts == Array(urls.prefix(success)))
+                #expect(guide.unavailablePane == nil)
+            }
+        }
+    }
+
+    @Test func failedPrivacyLinksExplainTheRightPaneWithoutChangingPasteSetup() {
+        let guide = AccessibilityGuide()
+        for (pane, title) in [(AccessibilityGuide.PrivacyPane.microphone, "Microphone"),
+                              (.inputMonitoring, "Input Monitoring")] {
+            var attempts = 0
+            guide.openSettings(pane) { _ in attempts += 1; return false }
+            #expect(attempts == 2)
+            #expect(guide.unavailablePane == pane)
+            let guidance = guide.unavailablePane?.instructions ?? ""
+            #expect(guidance.contains("System Settings → Privacy & Security → \(title)"))
+            #expect(guidance.contains(AppContainer.displayName))
+            #expect(!guide.settingsUnavailable)
+            #expect(!guide.requested)
+            guide.openSettings(pane) { _ in true }
+            #expect(guide.unavailablePane == nil)
+        }
+    }
+
     @Test func onlyTheVisibleSettingsWindowCanAnchorTheGuide() {
         func entry(_ pid: Int, layer: Int = 0, alpha: Double = 1, _ rect: CGRect) -> [String: Any] {
             [kCGWindowOwnerPID as String: NSNumber(value: pid), kCGWindowNumber as String: NSNumber(value: 37),

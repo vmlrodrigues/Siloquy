@@ -75,6 +75,34 @@ struct SiloquyGuideTests {
         }
     }
 
+    @Test @MainActor func contactOpensOneDraftWithoutShowingRecovery() async {
+        var attempts = [URL]()
+        await EmailSupport.compose(using: { attempts.append($0) }, onFailure: { _ in
+            Issue.record("A successful handoff should not show an alert")
+        })
+        #expect(attempts.count == 1)
+        #expect(attempts.first == EmailSupport.generateSupportEmailURL())
+    }
+
+    @Test @MainActor func contactShowsTheSupportAddressIfMailCannotLaunch() async {
+        var addresses = [String]()
+        await EmailSupport.compose(using: { _ in
+            throw NSError(domain: NSOSStatusErrorDomain, code: -10814) // kLSApplicationNotFoundErr
+        }, onFailure: { addresses.append($0) })
+        #expect(addresses == ["siloquy@jeunj.com"])
+    }
+
+    @Test @MainActor func cancellingContactDoesNotRetryOrShowAnError() async {
+        for error: Error in [CancellationError(), CocoaError(.userCancelled),
+                             NSError(domain: NSOSStatusErrorDomain, code: -128)] {
+            var attempts = 0
+            await EmailSupport.compose(using: { _ in attempts += 1; throw error }, onFailure: { _ in
+                Issue.record("Cancellation should be silent")
+            })
+            #expect(attempts == 1)
+        }
+    }
+
     @Test func everydayGuideLeadsWithShortcutsAndExplainsDefaultPaste() throws {
         let home = try #require(Bundle.main.url(forResource: "index", withExtension: "html"))
         let landing = try String(contentsOf: home, encoding: .utf8)

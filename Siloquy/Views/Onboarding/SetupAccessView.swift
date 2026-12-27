@@ -46,20 +46,14 @@ struct SetupAccessView: View {
     }
 
     private func requestMicrophone() {
-        guide.hideGuide()
         if microphone == .notDetermined {
+            guide.hideGuide()
             Task {
                 _ = await AVCaptureDevice.requestAccess(for: .audio)
                 microphone = AVCaptureDevice.authorizationStatus(for: .audio)
             }
         } else if microphone == .denied {
-            openSettings("Microphone")
-        }
-    }
-
-    private func openSettings(_ pane: String) {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)") {
-            NSWorkspace.shared.open(url)
+            guide.openSettings(.microphone)
         }
     }
 }

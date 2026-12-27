@@ -17,6 +17,9 @@ struct OverrideWalkthrough: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .alert(item: $guide.unavailablePane) { pane in
+                Alert(title: Text("Couldn’t open System Settings"), message: Text(pane.instructions))
+            }
             .sheet(isPresented: $guide.showingSteps, onDismiss: guide.walkthroughClosed) {
                 OverrideSteps(limited: access.limited, picker: guide.picker) { guide.show($access) }
             }

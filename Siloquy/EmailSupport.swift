@@ -32,18 +32,45 @@ struct EmailSupport {
     }
 
     static func openSupportEmail() {
-        let body = generateSupportEmailBody()
+        Task { @MainActor in
+            await compose(using: { url in
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.promptsUserIfNeeded = false
+                configuration.addsToRecentItems = false
+                _ = try await NSWorkspace.shared.open(url, configuration: configuration)
+            }, onFailure: showSupportAddress)
+        }
+    }
 
-        if let sharingService = NSSharingService(named: .composeEmail),
-           sharingService.canPerform(withItems: [body]) {
-            sharingService.recipients = [supportEmailAddress]
-            sharingService.subject = supportEmailSubject
-            sharingService.perform(withItems: [body])
+    // Use one handoff to the default mail app so a failed launch is observable
+    // and cancelling a draft never causes a second composer to appear.
+    @MainActor
+    static func compose(using open: (URL) async throws -> Void, onFailure: (String) -> Void) async {
+        guard let url = generateSupportEmailURL() else { return onFailure(supportEmailAddress) }
+        do {
+            try await open(url)
+        } catch is CancellationError {
             return
+        } catch let error as CocoaError where error.code == .userCancelled {
+            return
+        } catch let error as NSError where error.domain == NSOSStatusErrorDomain && error.code == userCanceledErr {
+            return
+        } catch {
+            onFailure(supportEmailAddress)
         }
+    }
 
-        if let emailURL = generateSupportEmailURL(body: body) {
-            NSWorkspace.shared.open(emailURL)
-        }
+    @MainActor
+    private static func showSupportAddress(_ address: String) {
+        let alert = NSAlert()
+        alert.messageText = "Couldn’t open your email app"
+        alert.informativeText = "You can copy this address and email us from any mail app."
+        let field = NSTextField(labelWithString: address)
+        field.isSelectable = true
+        field.sizeToFit()
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Close")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 }

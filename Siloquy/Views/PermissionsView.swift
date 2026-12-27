@@ -169,14 +169,14 @@ struct PermissionsView: View {
                     allowed: microphone == .authorized,
                     actionTitle: microphone == .notDetermined ? "Allow" : "Open Settings"
                 ) {
-                    guide.hideGuide()
                     if microphone == .notDetermined {
+                        guide.hideGuide()
                         Task {
                             _ = await AVCaptureDevice.requestAccess(for: .audio)
                             refresh()
                         }
                     } else {
-                        openSettings("Microphone")
+                        guide.openSettings(.microphone)
                     }
                 }
 
@@ -322,8 +322,7 @@ struct PermissionsView: View {
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         Button("Open Input Monitoring") {
-            guide.hideGuide()
-            openSettings("ListenEvent")
+            guide.openSettings(.inputMonitoring)
         }
     }
 
@@ -341,12 +340,6 @@ struct PermissionsView: View {
             if diagnostics != status { diagnostics = status }
         }
         #endif
-    }
-
-    private func openSettings(_ pane: String) {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)") {
-            NSWorkspace.shared.open(url)
-        }
     }
 }
 
