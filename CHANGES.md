@@ -7,26 +7,24 @@ Changes made to this fork relative to upstream [VoiceInk](https://github.com/Bei
 
 ---
 
-### 1.0.0
+### 1.0.0 — 2026-12-27
 
-#### A simpler Siloquy
-- **Speak freely.** Tap Right Command to dictate, or hold it while you talk.
-  The new recorder shows your words as you go. (#115, #121, #122)
-- **Wrong window?** Click in the right one and press **⇧⌘R**. No need to
-  give the same speech twice. Change it in Settings → Keyboard shortcuts. (#92)
-- **Your words, your call.** Keep the original, refine it or translate it.
-  With Gemma ready, tap Option while speaking to switch. Choose a default
-  for each language on Home. (#91)
-- **Easier setup.** Choose automatic paste or manual copy, try a sentence
-  and find the guide in Help, even offline. If shortcuts stay off after
-  approval, you can restart Siloquy straight from Home. (#112, #113, #116, #119)
+#### A whole new Siloquy
+- I’ve completely redesigned Siloquy, from the first setup screen to the recorder tucked under the notch. The goal was to make dictation simpler, faster and more intuitive.
+- You choose a language and Siloquy picks the speech model. I’ve spent enough time comparing them for both of us.
 
-#### If you’re upgrading
-- **Fewer settings.** Power Mode, Assistant, custom prompts, spoken triggers
-  and screen capture have retired. Your saved dictations stay in History.
-  Check the upgrade summary for anything that needs attention. (#82, #99, #104, #117)
-- **Model updates are optional.** Review the download size before updating
-  Gemma or Parakeet. Your mobile data plan can breathe again.
+#### What’s new?
+- **A fresh new look.** Redesigned from top to bottom, with a new icon, interface and recording sounds.
+- **A better introduction.** Guided setup walks you through permissions, downloads and your first dictation.
+- **See what Siloquy hears.** Beautiful new notch and floating recorders display your words as you speak.
+- **Your words, your way.** Keep your original wording, refine it or translate it. Set a preference for each language or tap **Option ⌥** while speaking to switch.
+- **Wrong window?** Press **⇧⌘R** to paste your last result. No encore required.
+- **Smarter model updates.** Review available updates and download sizes before committing. Your mobile data plan will appreciate it.
+
+#### A little spring cleaning
+- I’ve retired Power Mode, Ask Assistant, custom prompts, spoken triggers and provider menus. Screen Recording permission has also left the building.
+- Everything now revolves around local, offline dictation and writing tools powered by Gemma 4 E4B. Your saved dictations remain in History.
+- **Less fiddling. More dictating.**
 
 ---
 
