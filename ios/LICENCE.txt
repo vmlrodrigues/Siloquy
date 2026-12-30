@@ -1,0 +1,18 @@
+Siloquy for iPhone
+Copyright © 2026 Victor Rodrigues
+This notice covers the original iPhone work in the ios directory to the extent Victor Rodrigues holds the rights. It includes the app, Live Activity extension, original artwork, prompts, Dictate with Siloquy workflow, documentation and build scripts. The iPhone app was developed independently. The Mac app and VoiceInk remain under their existing licences.
+
+Open-source licence
+Victor Rodrigues licenses this work to everyone under the GNU General Public License, version 3 (GPL-3.0-only). You may use, study, modify and redistribute it under that licence, including building and distributing your own versions. The GPL applies without warranty to the extent permitted by law. See the full text in LICENSE at the source archive root or under GNU GPL v3 in the app.
+
+Official TestFlight builds
+Separately, for official iPhone builds that Victor Rodrigues submits to Apple for TestFlight with this notice, Victor Rodrigues authorises Apple to review, reproduce, sign, process, host and deliver the builds and accompanying documentation for beta testing under the applicable Apple Developer Program License Agreement. He grants authorised testers permission to download, install and use these builds and documentation for beta testing under the TestFlight terms applicable in their region.
+
+Independent permissions
+The TestFlight permission is independent of the GPL. It adds no conditions to the GPL and does not limit anyone’s rights in copies obtained under the GPL, including earlier releases. No TestFlight account is required to exercise those rights. The separate permission covers only official TestFlight distribution. It does not grant rights in other people’s work or authorise App Store distribution.
+
+Third-party materials
+Fluid Inference’s FluidAudio and Core ML conversion of Cohere Labs’ Cohere Transcribe 2.0 Nano, including the Q8 model and vocabulary, retain their Apache License 2.0 terms. The decoder uses six unchanged FluidAudio files. Victor Rodrigues adapted ModelNames.swift and AsrTypes.swift into CohereSupport.swift to retain the Cohere declarations and timing types. See Apache-2.0.txt in the bundled NanoRuntime source or Apache License 2.0 in the app. Apple software, services and signatures remain subject to Apple’s terms.
+
+Matching source
+See Settings → Open-source licences for the source for your build. You can also request a free copy from siloquy@jeunj.com. Include the version and build shown in Settings.

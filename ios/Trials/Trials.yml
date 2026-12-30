@@ -1,0 +1,34 @@
+name: SiloquyTrials
+options:
+  deploymentTarget:
+    iOS: "26.0"
+packages:
+  SpeechOnly:
+    path: ../build/Trials/SpeechOnly
+targets:
+  SpeechTrials:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: ModelTrial.swift
+      - path: TrialTests.swift
+      - path: ../build/Trials/Samples
+        type: folder
+    dependencies:
+      - package: SpeechOnly
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.victorrodrigues.siloquy.trials
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        SWIFT_OBJC_BRIDGING_HEADER: ../build/Trials/tinyasr/include/tinyasr.h
+        OTHER_LDFLAGS: -ltinyasr -lc++ -framework Accelerate
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": "$(SRCROOT)/../build/Trials/tinyasr/target/aarch64-apple-ios/release"
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": "$(SRCROOT)/../build/Trials/tinyasr/target/aarch64-apple-ios-sim/release"
+schemes:
+  SpeechTrials:
+    build:
+      targets:
+        SpeechTrials: all
+    test:
+      targets: [SpeechTrials]

@@ -1,0 +1,162 @@
+# XcodeGen spec for the Siloquy iOS app.
+# Regenerate the .xcodeproj with:  cd ios && bash prepare.sh
+#
+# App targets:
+#   • Siloquy        — the app (Cohere Nano + Apple Speech + FoundationModels, on-device)
+#   • SiloquyWidget  — widget extension hosting the dictation Live Activity (Dynamic Island)
+# iOS 26. Refinement requires Apple Intelligence.
+
+name: Siloquy
+options:
+  bundleIdPrefix: com.victorrodrigues
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+
+packages:
+  NanoRuntime:
+    path: build/NanoRuntime
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: ""
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "11"
+
+targets:
+  Siloquy:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Siloquy
+      - path: Shared
+      - path: LICENCE.txt
+      - path: build/Trials/nano
+        type: folder
+      - path: build/NanoRuntime/Apache-2.0.txt
+      - path: build/NanoRuntime/GPL-3.0.txt
+    dependencies:
+      - package: NanoRuntime
+      - target: SiloquyWidget
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.victorrodrigues.siloquy.ios
+        PRODUCT_NAME: Siloquy
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SILOQUY_HOST"
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    info:
+      path: Siloquy/Info.plist
+      properties:
+        CFBundleDisplayName: Siloquy
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIApplicationSupportsIndirectInputEvents: true
+        NSMicrophoneUsageDescription: "Siloquy uses the microphone to capture your dictation — processed entirely on your device."
+        NSSpeechRecognitionUsageDescription: "Siloquy transcribes your speech entirely on your device."
+        NSSupportsLiveActivities: true
+        UIBackgroundModes:
+          - audio
+
+  SiloquyTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: SiloquyTests
+      - path: build/Trials/en-tech.wav
+        optional: true
+      - path: build/Trials/pt-simple.wav
+        optional: true
+    dependencies:
+      - target: Siloquy
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.victorrodrigues.siloquy.ios.tests
+        GENERATE_INFOPLIST_FILE: YES
+
+  SiloquyUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources: [SiloquyUITests]
+    dependencies:
+      - target: Siloquy
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.victorrodrigues.siloquy.ios.uitests
+        TEST_TARGET_NAME: Siloquy
+        GENERATE_INFOPLIST_FILE: YES
+
+  # Issue #39 — measures the iOS 27 on-device model. Requires iOS 27 because the
+  # Evaluations framework does; the app itself stays on 26.0.
+  SiloquyBench:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "27.0"
+    sources:
+      - path: SiloquyBench
+        excludes: [Fixtures]
+    dependencies:
+      - target: Siloquy
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.victorrodrigues.siloquy.ios.bench
+        GENERATE_INFOPLIST_FILE: YES
+
+  SiloquyWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: SiloquyWidget
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.victorrodrigues.siloquy.ios.widget
+        PRODUCT_NAME: SiloquyWidget
+        TARGETED_DEVICE_FAMILY: "1"
+    info:
+      path: SiloquyWidget/Info.plist
+      properties:
+        CFBundleDisplayName: Siloquy
+        # Must match the host app's version/build or App Store upload validation fails.
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+
+# Explicit shared scheme so "Siloquy" (the app) is always the one you run —
+# building it also builds + embeds the widget extension. Survives regeneration.
+schemes:
+  Siloquy:
+    build:
+      targets:
+        Siloquy: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - SiloquyTests
+        - SiloquyUITests
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
+  SiloquyBench:
+    build:
+      targets:
+        SiloquyBench: all
+    test:
+      targets: [SiloquyBench]

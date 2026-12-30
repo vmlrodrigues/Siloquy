@@ -1,0 +1,3 @@
+# Backward-compatible project name. All releases now use project.yml.
+include: [project.yml]
+name: SiloquyLocalTrials
