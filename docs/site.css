@@ -178,7 +178,7 @@ article li { padding-left: .35em; margin-bottom: 12px }
 article li::marker { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums }
 aside { border-left: 3px solid var(--ember); padding: 12px 21px; margin-top: 26px; background: var(--soft); color: var(--muted); border-radius: 0 12px 12px 0 }
 article blockquote { padding-left: 25px; border-left: 3px solid var(--ember); font-style: italic; font-size: 27px }
-/* Static examples of the two states in the Mac recorder. */
+/* Siloquy 1.0.1 guide: Starting mic and the recording timer. */
 .guide #bluetooth-mic { scroll-margin-top: 104px }
 .keys a[href="#bluetooth-mic"] { white-space: nowrap }
 .mic-cues { display: flex; flex-wrap: wrap; gap: 22px; margin: 24px 0; padding: 24px 12px 19px; border-radius: 16px; background: var(--soft) }
