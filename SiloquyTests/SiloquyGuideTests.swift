@@ -4,7 +4,12 @@ import SwiftUI
 import Testing
 @testable import Siloquy
 
+// Website fixtures belong to the test target only.
+private final class GuideFixture {}
+
 struct SiloquyGuideTests {
+    private var pages: Bundle { Bundle(for: GuideFixture.self) }
+
     @Test(arguments: [SiloquyGuide.writingTools, .bluetoothMic])
     @MainActor func settingsGuideLinksOpenTheRelevantTopic(topic: SiloquyGuide) async throws {
         let f = try GemmaUpdateTests.Fixture()
@@ -55,49 +60,42 @@ struct SiloquyGuideTests {
         #expect(requests == [topic])
     }
 
-    @Test func airPodsHelpWorksOfflineAndKeepsTheWebFallback() {
-        let mic = SiloquyGuide.bluetoothMic
-        #expect(mic.url.isFileURL)
-        #expect(mic.url.fragment == "bluetooth-mic")
-        #expect(mic.destination(offlinePage: nil).absoluteString == "https://siloquy.jeunj.com/guide.html#bluetooth-mic")
-    }
-
-    @Test @MainActor func guideRetriesOnlyAFailedLocalHandoffAndKeepsTheTopic() async {
+    @Test @MainActor func everyTopicOpensItsPublicSectionExactlyOnce() async throws {
+        let expected: [SiloquyGuide: String] = [
+            .use: "use", .setup: "setup", .install: "install", .permissions: "permissions",
+            .languages: "languages", .shortcuts: "shortcuts", .help: "help", .practice: "try-it",
+            .writingTools: "writing-tools", .bluetoothMic: "bluetooth-mic"
+        ]
+        #expect(Set(expected.keys) == Set(SiloquyGuide.allCases))
         for topic in SiloquyGuide.allCases {
-            var attempts: [URL] = []
-            var failures: [URL] = []
-            let local = topic.url
-            let web = topic.destination(offlinePage: nil)
-            let failed = NSError(domain: NSOSStatusErrorDomain, code: -10814)
-            await topic.open(first: topic.url, using: { attempts.append($0) }, onFailure: { failures.append($0) })
-            #expect(attempts == [topic.url])
-            #expect(failures.isEmpty)
-            attempts = []
-            await topic.open(first: local, using: { url in
-                attempts.append(url)
-                if url.isFileURL { throw failed }
-            }, onFailure: { failures.append($0) })
-            #expect(attempts == [local, web])
-            #expect(failures.isEmpty)
-            for first in [local, web] {
-                attempts = []
-                failures = []
-                await topic.open(first: first, using: { url in
-                    attempts.append(url)
-                    throw failed
-                }, onFailure: { failures.append($0) })
-                #expect(attempts == (first == web ? [web] : [local, web]))
-                #expect(failures == [web])
-            }
+            let section = try #require(expected[topic])
+            var attempts: [String] = []
+            await topic.open(using: { attempts.append($0.absoluteString) }, onFailure: { _ in
+                Issue.record("A successful browser launch should not show an alert")
+            })
+            #expect(attempts == ["https://siloquy.jeunj.com/guide.html#\(section)"])
         }
     }
 
-    @Test @MainActor func cancellingTheOfflineGuideDoesNotOpenASecondPage() async {
+    @Test @MainActor func failedBrowserHandoffOffersTheSameWebAddressWithoutRetrying() async {
+        for topic in SiloquyGuide.allCases {
+            var attempts: [URL] = []
+            var failures: [URL] = []
+            await topic.open(using: { url in
+                attempts.append(url)
+                throw NSError(domain: NSOSStatusErrorDomain, code: -10814)
+            }, onFailure: { failures.append($0) })
+            #expect(attempts == [topic.url])
+            #expect(failures == [topic.url])
+        }
+    }
+
+    @Test @MainActor func cancellingGuideDoesNotOpenASecondPage() async {
         let topic = SiloquyGuide.writingTools
         for error: Error in [CancellationError(), CocoaError(.userCancelled),
                              NSError(domain: NSOSStatusErrorDomain, code: -128)] {
             var attempts: [URL] = []
-            await topic.open(first: topic.url, using: { url in
+            await topic.open(using: { url in
                 attempts.append(url)
                 throw error
             }, onFailure: { _ in Issue.record("Cancelling should be silent") })
@@ -109,8 +107,8 @@ struct SiloquyGuideTests {
         #expect(SetupProgress.allCases.map(\.guide) == [.install, .permissions, .languages, .practice])
     }
 
-    @Test @MainActor func offlineGuideCoversEveryTopicAndShipsWithItsAssets() throws {
-        let page = try #require(Bundle.main.url(forResource: "guide", withExtension: "html"))
+    @Test @MainActor func websiteCoversEveryHelpTopic() throws {
+        let page = try #require(pages.url(forResource: "guide", withExtension: "html"))
         let html = try String(contentsOf: page, encoding: .utf8)
         let shortcuts = try #require(html.components(separatedBy: "id=\"shortcuts\"").dropFirst().first?
             .components(separatedBy: "</section>").first)
@@ -144,21 +142,14 @@ struct SiloquyGuideTests {
         #expect(writing.contains("<strong>Retry</strong> starts a new download"))
         #expect(!html.contains("Try refinement"))
         for topic in SiloquyGuide.allCases {
-            let local = topic.url
-            #expect(local.isFileURL)
-            #expect(local.path == page.path)
-            #expect(local.fragment == topic.rawValue)
-            #expect(html.contains("id=\"\(topic.rawValue)\""))
-        }
-        for asset in ["index.html", "dictate-to-ai.html", "site.css", "site.js", "siloquy.svg"] {
-            #expect(FileManager.default.fileExists(atPath: page.deletingLastPathComponent().appendingPathComponent(asset).path))
+            #expect(html.components(separatedBy: "id=\"\(topic.rawValue)\"").count == 2)
         }
     }
 
-    @Test func missingOfflineGuideLinksDirectlyToTheSameWebTopics() {
-        for topic in SiloquyGuide.allCases {
-            let web = topic.destination(offlinePage: nil)
-            #expect(web.absoluteString == "https://siloquy.jeunj.com/guide.html#\(topic.rawValue)")
+    @Test func websiteFilesStayOutOfTheMacApp() throws {
+        let resources = try #require(Bundle.main.resourceURL)
+        for name in ["index.html", "guide.html", "dictate-to-ai.html", "site.css", "site.js", "siloquy.svg"] {
+            #expect(!FileManager.default.fileExists(atPath: resources.appendingPathComponent(name).path))
         }
     }
 
@@ -180,7 +171,7 @@ struct SiloquyGuideTests {
             "Troubleshooting", "https://siloquy.jeunj.com/guide.html#help"
         ])
         for name in ["index", "guide"] {
-            let page = try #require(Bundle.main.url(forResource: name, withExtension: "html"))
+            let page = try #require(pages.url(forResource: name, withExtension: "html"))
             let html = try String(contentsOf: page, encoding: .utf8)
             #expect(html.contains("href=\"mailto:\(mail.path)\""))
         }
@@ -215,7 +206,7 @@ struct SiloquyGuideTests {
     }
 
     @Test func everydayGuideLeadsWithShortcutsAndExplainsDefaultPaste() throws {
-        let home = try #require(Bundle.main.url(forResource: "index", withExtension: "html"))
+        let home = try #require(pages.url(forResource: "index", withExtension: "html"))
         let landing = try String(contentsOf: home, encoding: .utf8)
         let guide = try String(contentsOf: home.deletingLastPathComponent().appendingPathComponent("guide.html"), encoding: .utf8)
         let shortcuts = try #require(guide.range(of: "id=\"shortcuts\""))

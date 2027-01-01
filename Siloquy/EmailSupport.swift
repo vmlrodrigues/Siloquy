@@ -16,7 +16,7 @@ struct EmailSupport {
         macOS \(ProcessInfo.processInfo.operatingSystemVersionString)
 
         Troubleshooting
-        \(SiloquyGuide.help.destination(offlinePage: nil).absoluteString)
+        \(SiloquyGuide.help.url.absoluteString)
         """
     }
 

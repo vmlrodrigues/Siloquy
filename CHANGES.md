@@ -7,6 +7,11 @@ Changes made to this fork relative to upstream [VoiceInk](https://github.com/Bei
 
 ---
 
+### 1.0.2 — 2027-01-01
+
+- If your AirPods are slow to wake up, Siloquy gives them one more nudge. Wait for the timer, then speak.
+- Help links now open the right section of the online guide. Your words still stay on your Mac.
+
 ### 1.0.1 — 2027-01-01
 
 - Using AirPods? Wait for the timer before speaking. Give the mic a moment to get out of bed.

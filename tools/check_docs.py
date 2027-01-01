@@ -100,7 +100,7 @@ def check_links(root):
         elif name.endswith(".md"):
             page.links = re.findall(r"\]\(([^)]+)\)", path.read_text(encoding="utf-8"))
 
-    # README links go to the public site. Links inside bundled pages stay relative.
+    # README links go to the public site. Links between pages stay relative.
     readme = (root / "README.md").read_text(encoding="utf-8")
     pages["README.md"] = Page()
     pages["README.md"].links = re.findall(re.escape(SITE) + r"([^)]+)\)", readme)

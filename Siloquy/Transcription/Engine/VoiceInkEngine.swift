@@ -269,7 +269,9 @@ class VoiceInkEngine: NSObject, ObservableObject {
                             #endif
                             self.logger.notice("toggleRecord: state=starting, starting audio hardware")
                             try await self.recorder.startRecording(toOutputFile: permanentURL, input: input)
-                            try await input.waitUntilReady {
+                            try await input.waitUntilReady(retryBluetooth: { route in
+                                try await self.recorder.retryBluetoothStart(input, route: route)
+                            }) {
                                 self.activeRecordingStartID == startID && !self.shouldCancelRecording
                             }
 

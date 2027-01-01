@@ -76,7 +76,7 @@ final class CoreAudioRecorder: @unchecked Sendable {
     private var renderBuffer: UnsafeMutablePointer<Float32>?
     private var renderBufferSize: UInt32 = 0
 
-    private let input: RecordingInput
+    let input: RecordingInput
 
     // MARK: - Initialization
 
@@ -205,6 +205,22 @@ final class CoreAudioRecorder: @unchecked Sendable {
     var isCurrentlyRecording: Bool { isRecording }
     var currentRecordingURL: URL? { recordingURL }
     var currentDevice: AudioDeviceID { currentDeviceID }
+
+    /// Called on the hardware queue. Re-request input on the same unit so the
+    /// open WAV, buffered prefix and selected device survive the retry.
+    func retryBluetoothStart(route: Int) throws -> Bool {
+        guard isRecording, let audioUnit, isDeviceAvailable(currentDeviceID),
+              input.canRetryBluetoothStart(route: route) else { return false }
+        guard AudioOutputUnitStop(audioUnit) == noErr else { return false }
+        try input.prepareToResumeInput()
+        logger.notice("Retrying stalled Bluetooth microphone start")
+        let status = AudioOutputUnitStart(audioUnit)
+        guard status == noErr else {
+            logger.error("Bluetooth microphone retry failed: \(status, privacy: .public)")
+            throw RecordingInput.Failure.timedOut
+        }
+        return true
+    }
 
     /// Switches to a new input device mid-recording without stopping the file write
     func switchDevice(to newDeviceID: AudioDeviceID) throws {

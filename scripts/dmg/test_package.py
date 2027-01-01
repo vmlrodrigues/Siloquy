@@ -45,13 +45,36 @@ class PaperWaveTests(unittest.TestCase):
         self.assertEqual(LAYOUT["symlinks"], {"Applications": "/Applications"})
         self.assertEqual(LAYOUT["icon_locations"], {"Siloquy.app": (180, 191), "Applications": (540, 191)})
 
-    def test_release_project_enables_redesign_without_dev_or_beta_flags(self):
+    def mac_project(self):
         project = HERE.parent.parent / "Siloquy.xcodeproj/project.pbxproj"
         data = plistlib.loads(subprocess.check_output(
             ["plutil", "-convert", "xml1", "-o", "-", project]))
         objects = data["objects"]
         root = objects[data["rootObject"]]
         app = next(objects[t] for t in root["targets"] if objects[t]["name"] == "VoiceInk")
+        return objects, root, app
+
+    def test_mac_versions_match_both_xcode_configurations_and_changelog(self):
+        objects, _, app = self.mac_project()
+        root = HERE.parent.parent
+        snapshot = (root / "VERSION").read_text().strip()
+        # Private snapshots add a build suffix at packaging time.
+        match = re.fullmatch(r"(\d+\.\d+\.\d+)(b[1-9]\d*)?", snapshot)
+        self.assertIsNotNone(match, snapshot)
+        version, beta = match.groups()
+        configs = objects[app["buildConfigurationList"]]["buildConfigurations"]
+        settings = {objects[c]["name"]: objects[c]["buildSettings"] for c in configs}
+        for name in ("Debug", "Release"):
+            with self.subTest(configuration=name):
+                self.assertEqual(settings[name]["MARKETING_VERSION"], version)
+                self.assertEqual(settings[name]["CURRENT_PROJECT_VERSION"], version)
+        if not beta:
+            changes = (root / "CHANGES.md").read_text(encoding="utf-8")
+            latest = next(line.split()[1] for line in changes.splitlines() if line.startswith("### "))
+            self.assertEqual(latest, version)
+
+    def test_release_project_enables_redesign_without_dev_or_beta_flags(self):
+        objects, root, app = self.mac_project()
         flags = ""
         for owner in (root, app):
             configs = objects[owner["buildConfigurationList"]]["buildConfigurations"]
@@ -59,12 +82,6 @@ class PaperWaveTests(unittest.TestCase):
             flags = settings["SWIFT_ACTIVE_COMPILATION_CONDITIONS"].replace("$(inherited)", flags)
         self.assertIn("SILOQUY_REDESIGN", flags.split())
         self.assertTrue({"DEBUG", "LOCAL_BUILD", "SILOQUY_PRIVATE_BETA"}.isdisjoint(flags.split()))
-        version = settings["MARKETING_VERSION"]
-        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
-        self.assertEqual(settings["CURRENT_PROJECT_VERSION"], version)
-        # Private builds override these in the staging copy only.
-        snapshot = (HERE.parent.parent / "VERSION").read_text().strip()
-        self.assertRegex(snapshot, rf"^{re.escape(version)}(b[1-9]\d*)?$")
         self.assertEqual(settings["ASSETCATALOG_COMPILER_APPICON_NAME"], "AppIcon-Dev")
         info = plistlib.loads((HERE.parent.parent / settings["INFOPLIST_FILE"]).read_bytes())
         self.assertEqual(info["SiloquyBuildConditions"], "$(SWIFT_ACTIVE_COMPILATION_CONDITIONS)")

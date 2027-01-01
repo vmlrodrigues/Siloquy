@@ -161,8 +161,9 @@ Do not recreate the release.
 Open `docs/index.html` directly for a local preview. [Using Siloquy](https://siloquy.jeunj.com/guide.html#use)
 opens on everyday shortcuts, including [how to paste again with ⇧⌘R](https://siloquy.jeunj.com/guide.html#paste-last).
 [Setup](https://siloquy.jeunj.com/guide.html#setup) has a separate view.
-Include `docs/` in private build snapshots. Xcode bundles the same pages,
-stylesheet, script and icon for offline help.
+Mac help links open the relevant section of the website in your browser.
+Reading help requires internet access. Dictation and writing tools still
+run on your Mac after the models have been downloaded.
 
 - `make check-docs` checks local pages, links and section targets offline.
 - `make deploy-docs` uploads the reviewed files over WebDAV, homepage last,

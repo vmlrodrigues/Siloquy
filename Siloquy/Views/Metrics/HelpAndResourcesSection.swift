@@ -11,7 +11,7 @@ struct HelpAndResourcesSection: View {
                 resourceLink(
                     icon: "book.fill",
                     title: "Documentation",
-                    url: "https://siloquy.jeunj.com/guide.html#use"
+                    action: { SiloquyGuide.use.open() }
                 )
 
                 resourceLink(

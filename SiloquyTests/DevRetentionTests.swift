@@ -71,6 +71,8 @@ struct DevRetentionTests {
         var input: RecordingInput?
         var sendFirstBuffer = true
         var readyCues = 0
+        var retries = 0
+        var duringRetry: (() async -> Void)?
 
         override func beginDictation() {
             super.beginDictation()
@@ -103,6 +105,14 @@ struct DevRetentionTests {
             let callback = duringStart
             duringStart = nil
             await callback?()
+        }
+
+        override func retryBluetoothStart(_ input: RecordingInput, route: Int) async throws -> Bool {
+            guard self.input === input, input.canRetryBluetoothStart(route: route) else { return false }
+            retries += 1
+            guard let duringRetry else { return false }
+            await duringRetry()
+            return true
         }
 
         override func stopRecording() async {
@@ -523,6 +533,39 @@ struct DevRetentionTests {
     }
 
     @Test(arguments: [true, false])
+    func firstAirPodsStartRetriesInsideTheSameTake(cancelDuringRetry: Bool) async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        DevRetentionPolicy.keep.save(to: f.defaults)
+        let (engine, panel, recorder) = makeRecorder(in: f)
+        recorder.sendFirstBuffer = false
+        recorder.startupAudio = [Int16](repeating: 0, count: 32000)
+        recorder.duringRetry = { [weak recorder, weak panel, weak engine] in
+            guard let recorder, let engine, let panel, let input = recorder.input else { return }
+            #expect(engine.recordingState == .starting)
+            #expect(engine.recorderReadout.waitingForMic)
+            #expect(engine.recorderReadout.startedAt == nil)
+            #expect(recorder.readyCues == 0)
+            if cancelDuringRetry { await panel.cancelRecording() }
+            [Int16](repeating: 1, count: 1920).withUnsafeBufferPointer(input.receive)
+        }
+        panel.isMiniRecorderVisible = true
+        await engine.toggleRecord()
+        for _ in 0..<500 where recorder.retries == 0 || engine.recordingState == .starting || engine.recordingState == .busy {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(recorder.retries == 1)
+        #expect(recorder.started.count == 1)
+        #expect(panel.timeouts == 0)
+        #expect(engine.recordingState == (cancelDuringRetry ? .idle : .recording))
+        #expect(recorder.readyCues == (cancelDuringRetry ? 0 : 1))
+        #expect(!engine.recorderReadout.waitingForMic)
+        if !cancelDuringRetry { await panel.cancelRecording() }
+        #expect(recorder.stops == 1)
+        #expect(try f.context.fetchCount(FetchDescriptor<Transcription>()) == 0)
+    }
+
+    @Test(arguments: [true, false])
     func silentStartupTimeoutClosesMicAndDiscardsOnlyTheEmptyTake(sendsZeros: Bool) async throws {
         let f = try Fixture()
         defer { f.close() }
@@ -538,6 +581,7 @@ struct DevRetentionTests {
         for _ in 0..<500 where panel.timeouts == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(panel.timeouts == 1)
         #expect(!panel.recoverableTimeout)
+        #expect(recorder.retries == (sendsZeros ? 1 : 0))
         #expect(recorder.stops == 1)
         #expect(recorder.readyCues == 0)
         #expect(recorder.finishes.isEmpty)

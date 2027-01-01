@@ -206,6 +206,15 @@ class Recorder: NSObject, ObservableObject {
         }
     }
 
+    func retryBluetoothStart(_ input: RecordingInput, route: Int) async throws -> Bool {
+        guard let recorder, recorder.input === input, !isReconfiguring else { return false }
+        return try await withCheckedThrowingContinuation { continuation in
+            audioSetupQueue.async {
+                continuation.resume(with: Result { try recorder.retryBluetoothStart(route: route) })
+            }
+        }
+    }
+
     func stopRecording() async {
         logger.notice("stopRecording called")
         cancelStartCue()
@@ -214,6 +223,7 @@ class Recorder: NSObject, ObservableObject {
 
         // Capture current recorder to stop it on the serial hardware queue
         let currentRecorder = self.recorder
+        currentRecorder?.input.requestStop()
         recorder = nil
 
         await withCheckedContinuation { continuation in

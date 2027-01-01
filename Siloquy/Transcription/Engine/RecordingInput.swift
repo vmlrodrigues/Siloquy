@@ -10,6 +10,8 @@ final class RecordingInput: Sendable {
     private struct State {
         var bluetooth = false
         var startup = BluetoothStartup()
+        var route = 0
+        var stopping = false
         var ready = false
         var pending: [Data]? = []
         var sink: Sink?
@@ -23,6 +25,7 @@ final class RecordingInput: Sendable {
         private var frames = 0
         private var hasSignal = false
         private var consecutiveWindows = 0
+        private(set) var lastSignal: ContinuousClock.Instant?
 
         mutating func observe(_ samples: UnsafeBufferPointer<Int16>) -> Bool {
             var offset = 0
@@ -31,6 +34,7 @@ final class RecordingInput: Sendable {
                 let end = offset + count
                 if !hasSignal {
                     hasSignal = samples[offset..<end].contains { $0 != 0 }
+                    if hasSignal { lastSignal = .now }
                 }
                 offset = end
                 frames += count
@@ -64,16 +68,59 @@ final class RecordingInput: Sendable {
 
     enum Failure: Error { case timedOut }
 
+    // #157. Core Audio can report a successful start while macOS is still
+    // acquiring the headset. Never interrupt a new route or incoming speech.
+    func canRetryBluetoothStart(route: Int, at now: ContinuousClock.Instant = .now) -> Bool {
+        state.withLockUnchecked { state in
+            guard state.route == route, state.bluetooth, !state.ready, !state.stopping else { return false }
+            guard let lastSignal = state.startup.lastSignal else { return true }
+            return lastSignal.duration(to: now) >= .milliseconds(500)
+        }
+    }
+
+    func requestStop() {
+        state.withLockUnchecked { $0.stopping = true }
+    }
+
+    /// With the unit stopped, discard only the readiness streak. Two short
+    /// bursts on opposite sides of a restart must never add up to a ready cue.
+    func prepareToResumeInput() throws {
+        try state.withLockUnchecked {
+            guard !$0.stopping else { throw CancellationError() }
+            // A callback may have completed the streak as the unit stopped.
+            $0.ready = false
+            $0.startup = BluetoothStartup()
+        }
+    }
+
     /// Start the deadline once the unit has opened. Poll only during startup,
     /// off the audio thread. A stopped or superseded take never announces ready.
     @MainActor
-    func waitUntilReady(timeout: Duration = .seconds(3), isCurrent: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + timeout
+    func waitUntilReady(timeout: Duration = .seconds(3), retryAfter: Duration = .seconds(2),
+                        clock: () -> ContinuousClock.Instant = { .now },
+                        retryBluetooth: (@MainActor (Int) async throws -> Bool)? = nil,
+                        isCurrent: () -> Bool) async throws {
+        let start = clock()
+        var deadline = start + timeout
+        let route = state.withLockUnchecked { $0.route }
+        var retry = retryBluetooth
         while true {
             try Task.checkCancellation()
-            guard isCurrent() else { throw CancellationError() }
-            if isReady { return }
-            guard ContinuousClock.now < deadline else { throw Failure.timedOut }
+            let (stopping, ready) = state.withLockUnchecked { ($0.stopping, $0.ready) }
+            guard isCurrent(), !stopping else { throw CancellationError() }
+            if ready { return }
+            let now = clock()
+            guard now < deadline else { throw Failure.timedOut }
+            // A short burst near two seconds can defer the retry. Keep checking
+            // until the input settles, recovers on its own or reaches the deadline.
+            if let restart = retry, now >= start + retryAfter, canRetryBluetoothStart(route: route, at: now) {
+                retry = nil
+                if try await restart(route) {
+                    // A deferred restart shares the original five-second budget.
+                    deadline = start + retryAfter + timeout
+                }
+                continue
+            }
             try await Task.sleep(for: .milliseconds(5))
         }
     }
@@ -81,6 +128,7 @@ final class RecordingInput: Sendable {
     /// Set before starting the audio unit, including on a mid-start route change.
     func select(transport: UInt32?) {
         state.withLockUnchecked {
+            $0.route += 1
             $0.bluetooth = transport == kAudioDeviceTransportTypeBluetooth ||
                 transport == kAudioDeviceTransportTypeBluetoothLE
             $0.startup = BluetoothStartup()
