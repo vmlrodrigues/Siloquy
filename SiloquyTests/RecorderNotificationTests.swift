@@ -8,6 +8,28 @@ import Testing
 struct RecorderNotificationTests {
     private typealias Context = NotificationManager.Context
 
+    @Test(arguments: [true, false], ["notch", "mini"])
+    func timeoutOffersOnlyAvailableActions(recoverable: Bool, recorder: String) throws {
+        var panel: NSPanel?
+        let manager = NotificationManager(recorderType: { recorder }) { message, follows in
+            panel = message
+            #expect(follows == (recorder == "notch"))
+        }
+        defer { manager.dismissNotification() }
+        var destinations: [ViewType] = []
+        RecorderUIManager.showInputTimeout(recoverable: recoverable, using: manager) { destinations.append($0) }
+        let host = try #require(panel?.contentView as? NSHostingView<AppNotificationView>)
+        let notice = host.rootView
+        #expect(notice.title.contains("History") == recoverable)
+        #expect(notice.title.contains("Try again") == !recoverable)
+        #expect(notice.actionButton?.label == (recoverable ? "History" : nil))
+        #expect(notice.secondaryButton?.label == "Settings")
+        #expect(host.fittingSize.width <= 550)
+        notice.actionButton?.action()
+        notice.secondaryButton?.action()
+        #expect(destinations == (recoverable ? [.history, .audioInput] : [.audioInput]))
+    }
+
     @Test func restartProtectsPendingCopyActionsButIgnoresPassiveStatus() {
         let manager = NotificationManager(recorderType: { "notch" }) { _, _ in }
         for context in [NotificationManager.Context.recording, .recordingResult] {

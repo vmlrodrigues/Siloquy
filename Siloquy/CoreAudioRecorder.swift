@@ -18,6 +18,34 @@ final class CoreAudioRecorder: @unchecked Sendable {
     private var currentDeviceID: AudioDeviceID = 0
     private var recordingURL: URL?
 
+    #if LOCAL_BUILD
+    // #153. Times relative to the start of AUHAL setup. Only the input
+    // callback writes inputTiming until the audio unit has been disposed.
+    private struct InputTiming {
+        var firstCallback: UInt64?
+        var skippedFrames = 0
+        var firstPCM: UInt64?
+        var firstSignal: UInt64?
+    }
+    private var inputTiming = InputTiming()
+    private var setupBegan: UInt64 = 0
+    private var unitCreated: UInt64?
+    private var deviceSelected: UInt64?
+    private var initializing: UInt64?
+    private var starting: UInt64?
+    private var started: UInt64?
+
+    private func reportStartupTiming() {
+        func ms(_ time: UInt64?) -> Int {
+            guard let time, time >= setupBegan else { return -1 }
+            return Int((time - setupBegan) / 1_000_000)
+        }
+        let setup = "created=\(ms(unitCreated)) selected=\(ms(deviceSelected)) init=\(ms(initializing)) start=\(ms(starting)) started=\(ms(started))"
+        let input = "callback=\(ms(inputTiming.firstCallback)) skippedFrames=\(inputTiming.skippedFrames) pcm=\(ms(inputTiming.firstPCM)) signal=\(ms(inputTiming.firstSignal))"
+        logger.notice("Dev capture timing (ms, -1 if absent) \(setup, privacy: .public) \(input, privacy: .public)")
+    }
+    #endif
+
     // Device format (what the hardware provides)
     private var deviceFormat = AudioStreamBasicDescription()
     // Output format (16kHz mono PCM Int16 for transcription)
@@ -48,12 +76,13 @@ final class CoreAudioRecorder: @unchecked Sendable {
     private var renderBuffer: UnsafeMutablePointer<Float32>?
     private var renderBufferSize: UInt32 = 0
 
-    /// Called on the audio thread with raw PCM data (16-bit, 16kHz, mono) for streaming.
-    var onAudioChunk: ((_ data: Data) -> Void)?
+    private let input: RecordingInput
 
     // MARK: - Initialization
 
-    init() {}
+    init(input: RecordingInput) {
+        self.input = input
+    }
 
     deinit {
         stopRecording()
@@ -80,14 +109,31 @@ final class CoreAudioRecorder: @unchecked Sendable {
         currentDeviceID = deviceID
         recordingURL = url
 
+        #if LOCAL_BUILD
+        inputTiming = InputTiming()
+        unitCreated = nil
+        deviceSelected = nil
+        initializing = nil
+        starting = nil
+        started = nil
+        setupBegan = DispatchTime.now().uptimeNanoseconds
+        #endif
         logger.notice("🎙️ Starting recording from device \(deviceID, privacy: .public)")
-        logDeviceDetails(deviceID: deviceID)
+        let transport = getTransportType(deviceID: deviceID)
+        input.select(transport: transport)
+        logDeviceDetails(deviceID: deviceID, transport: transport)
 
         // Step 1: Create and configure the AudioUnit (AUHAL)
         try createAudioUnit()
+        #if LOCAL_BUILD
+        unitCreated = DispatchTime.now().uptimeNanoseconds
+        #endif
 
         // Step 2: Set the input device (does NOT change system default)
         try setInputDevice(deviceID)
+        #if LOCAL_BUILD
+        deviceSelected = DispatchTime.now().uptimeNanoseconds
+        #endif
 
         // Step 3: Configure formats
         try configureFormats()
@@ -102,6 +148,9 @@ final class CoreAudioRecorder: @unchecked Sendable {
         try startAudioUnit()
 
         isRecording = true
+        #if LOCAL_BUILD
+        started = DispatchTime.now().uptimeNanoseconds
+        #endif
     }
 
     /// Stops the current recording
@@ -117,6 +166,9 @@ final class CoreAudioRecorder: @unchecked Sendable {
             AudioOutputUnitStop(unit)
             AudioComponentInstanceDispose(unit)
             audioUnit = nil
+            #if LOCAL_BUILD
+            reportStartupTiming()
+            #endif
         }
 
         // Close audio file
@@ -261,6 +313,7 @@ final class CoreAudioRecorder: @unchecked Sendable {
         // Update stored format
         deviceFormat = newDeviceFormat
         currentDeviceID = newDeviceID
+        input.select(transport: getTransportType(deviceID: newDeviceID))
 
         // Step 7: Reinitialize and restart
         status = AudioUnitInitialize(unit)
@@ -509,12 +562,18 @@ final class CoreAudioRecorder: @unchecked Sendable {
             throw CoreAudioRecorderError.audioUnitNotInitialized
         }
 
+        #if LOCAL_BUILD
+        initializing = DispatchTime.now().uptimeNanoseconds
+        #endif
         var status = AudioUnitInitialize(audioUnit)
         if status != noErr {
             logger.error("Failed to initialize AudioUnit: \(status, privacy: .public)")
             throw CoreAudioRecorderError.failedToInitialize(status: status)
         }
 
+        #if LOCAL_BUILD
+        starting = DispatchTime.now().uptimeNanoseconds
+        #endif
         status = AudioOutputUnitStart(audioUnit)
         if status != noErr {
             logger.error("Failed to start AudioUnit: \(status, privacy: .public)")
@@ -549,7 +608,17 @@ final class CoreAudioRecorder: @unchecked Sendable {
         inNumberFrames: UInt32
     ) -> OSStatus {
 
-        guard let audioUnit = audioUnit, isRecording, let renderBuf = renderBuffer else {
+        #if LOCAL_BUILD
+        if inputTiming.firstCallback == nil {
+            inputTiming.firstCallback = DispatchTime.now().uptimeNanoseconds
+        }
+        #endif
+        // The unit can call back before AudioOutputUnitStart returns. Its buffers
+        // and file are set up before start and stay alive until disposal.
+        guard let audioUnit, let renderBuf = renderBuffer else {
+            #if LOCAL_BUILD
+            if inputTiming.firstPCM == nil { inputTiming.skippedFrames += Int(inNumberFrames) }
+            #endif
             return noErr
         }
 
@@ -689,6 +758,19 @@ final class CoreAudioRecorder: @unchecked Sendable {
             }
         }
 
+        #if LOCAL_BUILD
+        // A non-zero sample can be background noise. This measures digital
+        // silence only. No logging, allocation or locks on the audio thread.
+        if inputTiming.firstSignal == nil, outputFrameCount > 0 {
+            let now = DispatchTime.now().uptimeNanoseconds
+            if inputTiming.firstPCM == nil { inputTiming.firstPCM = now }
+            for index in 0..<Int(outputFrameCount) where outputBuffer[index] != 0 {
+                inputTiming.firstSignal = now
+                break
+            }
+        }
+        #endif
+
         // Write to file
         var outputBufferList = AudioBufferList(
             mNumberBuffers: 1,
@@ -704,17 +786,12 @@ final class CoreAudioRecorder: @unchecked Sendable {
             logger.error("🎙️ ExtAudioFileWrite failed with status: \(writeStatus, privacy: .public)")
         }
 
-        // Send the same PCM data to the streaming callback if set
-        if let onAudioChunk = onAudioChunk {
-            let byteCount = Int(outputFrameCount) * MemoryLayout<Int16>.size
-            let data = Data(bytes: outputBuffer, count: byteCount)
-            onAudioChunk(data)
-        }
+        input.receive(UnsafeBufferPointer(start: outputBuffer, count: Int(outputFrameCount)))
     }
 
     // MARK: - Device Info Logging
 
-    private func logDeviceDetails(deviceID: AudioDeviceID) {
+    private func logDeviceDetails(deviceID: AudioDeviceID, transport: UInt32?) {
         // Get device name
         let deviceName = getDeviceStringProperty(deviceID: deviceID, selector: kAudioDevicePropertyDeviceNameCFString) ?? "Unknown"
 
@@ -722,7 +799,7 @@ final class CoreAudioRecorder: @unchecked Sendable {
         let deviceUID = getDeviceStringProperty(deviceID: deviceID, selector: kAudioDevicePropertyDeviceUID) ?? "Unknown"
 
         // Get transport type
-        let transportType = getTransportType(deviceID: deviceID)
+        let transportType = transport.map(transportName) ?? "Unknown"
 
         // Get manufacturer
         let manufacturer = getDeviceStringProperty(deviceID: deviceID, selector: kAudioDevicePropertyDeviceManufacturerCFString) ?? "Unknown"
@@ -762,7 +839,7 @@ final class CoreAudioRecorder: @unchecked Sendable {
         return nil
     }
 
-    private func getTransportType(deviceID: AudioDeviceID) -> String {
+    private func getTransportType(deviceID: AudioDeviceID) -> UInt32? {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyTransportType,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -781,10 +858,10 @@ final class CoreAudioRecorder: @unchecked Sendable {
             &transportType
         )
 
-        if status != noErr {
-            return "Unknown"
-        }
+        return status == noErr ? transportType : nil
+    }
 
+    private func transportName(_ transportType: UInt32) -> String {
         switch transportType {
         case kAudioDeviceTransportTypeBuiltIn:
             return "Built-in"

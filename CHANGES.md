@@ -7,6 +7,14 @@ Changes made to this fork relative to upstream [VoiceInk](https://github.com/Bei
 
 ---
 
+### 1.0.1 — 2027-01-01
+
+- Using AirPods? Wait for the timer before speaking. Give the mic a moment to get out of bed.
+- Tap Option while dictating to switch between Original and Refine wording. Use the numbered shortcuts to translate.
+- Cancelled and silent takes stay out of Recent dictations. Siloquy also remembers where you left its window.
+- Missed the Gemma download when you upgraded? Open **Home → Manage writing tools** to set up offline refinement and translation.
+- The Writing Tools help link works again, and update notes no longer double as a history lesson.
+
 ### 1.0.0 — 2026-12-27
 
 #### A whole new Siloquy

@@ -101,7 +101,9 @@ class RecorderUIManager: ObservableObject {
             case .recording:
                 logger.notice("toggleMiniRecorder: stopping recording (was recording)")
                 await engine.toggleRecord()
-            case .starting, .transcribing, .enhancing:
+            case .starting:
+                await cancelRecording(.stopDuringStartup)
+            case .transcribing, .enhancing:
                 logger.notice("toggleMiniRecorder: cancelling active recorder work")
                 await cancelRecording()
             case .idle, .busy:
@@ -172,7 +174,6 @@ class RecorderUIManager: ObservableObject {
                 guard engine.currentTranscriptionModel?.name == selected.name else { return }
             }
             #endif
-            SoundManager.shared.playStartSound()
             isMiniRecorderVisible = true
             #if SILOQUY_REDESIGN
             await engine.toggleRecord(afterLocaleCheck: verifiedCheck)
@@ -223,6 +224,27 @@ class RecorderUIManager: ObservableObject {
 
     // MARK: - Notification Handling
 
+    #if SILOQUY_REDESIGN
+    func reportInputTimeout(recoverable: Bool) {
+        Self.showInputTimeout(recoverable: recoverable, using: .shared) { destination in
+            WindowManager.shared.showMainWindow(at: destination.rawValue)
+        }
+    }
+
+    static func showInputTimeout(recoverable: Bool, using notifications: NotificationManager,
+                                 open: @escaping (ViewType) -> Void) {
+        notifications.showNotification(
+            context: .recordingResult,
+            title: recoverable
+                ? "Your microphone didn’t get ready in time.\nRetry the recording in History."
+                : "Your microphone didn’t get ready in time. Try again.",
+            type: .warning, duration: 8,
+            actionButton: recoverable ? ("History", { open(.history) }) : nil,
+            secondaryButton: ("Settings", { open(.audioInput) })
+        )
+    }
+    #endif
+
     private func setupNotifications() {
         #if SILOQUY_REDESIGN
         NotificationCenter.default.addObserver(
@@ -260,9 +282,12 @@ class RecorderUIManager: ObservableObject {
         }
         isCancelling = true
         let audio = engine.recordedFile
+        let startID = engine.activeRecordingStartID
         Task {
             defer { isCancelling = false }
-            await engine.cancelRecording()
+            guard engine.activeRecordingStartID == startID,
+                  engine.recordingState == .recording || engine.recordingState == .starting else { return }
+            await engine.cancelRecording(.inputFailure)
             await dismissMiniRecorder()
             let canRecover = DevRetentionPolicy.current != .history(minutes: 0)
                 && audio.map { FileManager.default.fileExists(atPath: $0.path) } == true

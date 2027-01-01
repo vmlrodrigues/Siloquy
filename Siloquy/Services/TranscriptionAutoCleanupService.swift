@@ -144,6 +144,12 @@ final class TranscriptionAutoCleanupService: ObservableObject {
         applyPolicy()
     }
 
+    // A take with no pending row must still block Paste Last across a relaunch.
+    func invalidateLastDictation(in modelContext: ModelContext) {
+        guard context?.container === modelContext.container else { return }
+        defaults.set("discarded", forKey: latestKey)
+    }
+
     func allowsLast(_ item: Transcription, in modelContext: ModelContext, now: Date = Date()) -> Bool {
         guard context?.container === modelContext.container else { return true }
         guard !inFlight.contains(item.id) else { return false }
@@ -354,6 +360,27 @@ final class TranscriptionAutoCleanupService: ObservableObject {
             // No private jobs have been recorded yet.
         } catch {
             warn("Couldn’t check temporary recordings. Siloquy will retry on launch.")
+        }
+    }
+
+    // Only the recorder calls this for a newly allocated take. Keep the
+    // latest ID as-is. A newer recording may already own Paste Last.
+    func discardAttempt(_ item: Transcription, id: UUID, at url: URL) {
+        guard activeRecordings.contains(url.lastPathComponent) else { return }
+        let store = item.modelContext
+        if store != nil && !item.isDeleted {
+            guard item.id == id, item.audioFileURL == url.absoluteString else { return }
+        }
+        discardRecording(at: url)
+        inFlight.remove(id)
+        guard let store, !item.isDeleted else { return }
+        // Drop any visible pending row before SwiftData invalidates it.
+        NotificationCenter.default.post(name: .transcriptionDeleted, object: id)
+        store.delete(item)
+        do {
+            try saveChanges(store)
+        } catch {
+            warn("Siloquy couldn’t remove a discarded recording from History.")
         }
     }
 

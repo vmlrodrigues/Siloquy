@@ -15,9 +15,13 @@ struct EnhancementPromptPopover: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
-                    row(nil, shortcut: enhancementService.isEnhancementEnabled ? shortcuts.availableLabel(for: .toggleEnhancement) : nil)
+                    let toggle = shortcuts.availableLabel(for: .toggleEnhancement)
+                    let original = enhancementService.output(for: .recording) == nil
+                    row(nil, shortcut: original ? nil : toggle)
                     ForEach(enhancementService.allPrompts) { prompt in
-                        row(prompt, shortcut: shortcuts.availableLabel(for: .writingPrompt(prompt.id)))
+                        let direct = shortcuts.availableLabel(for: .writingPrompt(prompt.id))
+                        let canToggle = original && prompt.id == PredefinedPrompts.defaultPromptId
+                        row(prompt, shortcut: canToggle ? (toggle ?? direct) : direct)
                     }
                 }
             }

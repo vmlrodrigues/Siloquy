@@ -102,7 +102,7 @@ class AIEnhancementService: ObservableObject {
         return !isConfigured
     }
 
-    /// A nil output means Raw. Keep the last action available on Left Option.
+    /// A nil output means Original. Only idle selections change the default.
     func selectOutput(_ prompt: CustomPrompt?, for state: RecordingState) {
         if let prompt, !isAvailable(prompt) { return }
         switch state {
@@ -115,6 +115,15 @@ class AIEnhancementService: ObservableObject {
         case .starting, .transcribing, .enhancing, .busy:
             break
         }
+    }
+
+    /// Option always re-enters Refine, even if a translation was saved or
+    /// selected for this take. Two taps during startup can therefore change
+    /// Translate → Original → Refine without ever showing an intermediate state.
+    func toggleRecordingRefinement(taps: Int = 1) {
+        guard taps > 0 else { return }
+        let refine = taps.isMultiple(of: 2) ? isEnhancementEnabled : !isEnhancementEnabled
+        selectOutput(refine ? PredefinedPrompts.refinePrompt() : nil, for: .recording)
     }
 
     /// The recorder can override Home for this recording only. Resolve the ID

@@ -1,4 +1,6 @@
 #if SILOQUY_REDESIGN
+import AVFoundation
+import CoreAudio
 import Foundation
 import os
 import SwiftData
@@ -61,10 +63,14 @@ struct DevRetentionTests {
 
     private final class SlowRecorder: Recorder {
         var duringStart: (() async -> Void)?
+        var startupAudio: [Int16]?
         var duringStop: (() async -> Void)?
         var stops = 0
         var started: [URL] = []
         var finishes: [DictationFinish] = []
+        var input: RecordingInput?
+        var sendFirstBuffer = true
+        var readyCues = 0
 
         override func beginDictation() {
             super.beginDictation()
@@ -73,9 +79,27 @@ struct DevRetentionTests {
 
         override func scheduleSystemMute(afterDelayNanoseconds delay: UInt64) {}
 
-        override func startRecording(toOutputFile url: URL) async throws {
-            try Data([1, 2]).write(to: url)
+        override func signalReady() { readyCues += 1 }
+
+        override func startRecording(toOutputFile url: URL, input: RecordingInput) async throws {
+            if let startupAudio {
+                let format = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000,
+                                                       channels: 1, interleaved: false))
+                let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(startupAudio.count)))
+                buffer.frameLength = buffer.frameCapacity
+                let channel = try #require(buffer.int16ChannelData)
+                channel[0].update(from: startupAudio, count: startupAudio.count)
+                let file = try AVAudioFile(forWriting: url, settings: format.settings,
+                                           commonFormat: .pcmFormatInt16, interleaved: false)
+                try file.write(from: buffer)
+                input.select(transport: kAudioDeviceTransportTypeBluetooth)
+                startupAudio.withUnsafeBufferPointer(input.receive)
+            } else {
+                try Data([1, 2]).write(to: url)
+            }
             started.append(url)
+            self.input = input
+            if sendFirstBuffer { [Int16(1)].withUnsafeBufferPointer(input.receive) }
             let callback = duringStart
             duringStart = nil
             await callback?()
@@ -106,6 +130,12 @@ struct DevRetentionTests {
 
         override func showRecorderPanel() {}
         override func hideRecorderPanel() {}
+        var timeouts = 0
+        var recoverableTimeout = false
+        override func reportInputTimeout(recoverable: Bool) {
+            timeouts += 1
+            recoverableTimeout = recoverable
+        }
     }
 
     private final class SlowCleanup: WhisperModelManager {
@@ -121,12 +151,15 @@ struct DevRetentionTests {
     private final class Take: TranscriptionSession {
         var files: [URL] = []
         var cancelled = false
+        var text = "Second recording"
+        var fails = false
         var duringRecognition: (() async -> Void)?
         func prepare(model: any TranscriptionModel) async throws -> ((Data) -> Void)? { nil }
         func transcribe(audioURL: URL) async throws -> TranscriptionResult {
             files.append(audioURL)
             await duringRecognition?()
-            return TranscriptionResult(text: "Second recording", languageCode: "en")
+            if fails { throw CocoaError(.fileReadUnknown) }
+            return TranscriptionResult(text: text, languageCode: "en")
         }
         func cancel() { cancelled = true }
     }
@@ -170,7 +203,7 @@ struct DevRetentionTests {
         #expect(engine.recordedFile == nil)
         #expect(!panel.isMiniRecorderVisible)
         #expect(engine.recordingState == .idle)
-        #expect(FileManager.default.fileExists(atPath: original.path) == (minutes > 0))
+        #expect(!FileManager.default.fileExists(atPath: original.path))
 
         let second = Take()
         let next = try await begin(second, on: engine, panel: panel)
@@ -186,8 +219,7 @@ struct DevRetentionTests {
             #expect(entries.isEmpty)
             #expect(!FileManager.default.fileExists(atPath: next.path))
         } else {
-            #expect(entries.count == 2)
-            #expect(entries.first { $0.audioFileURL == original.absoluteString }?.historyStatus == .canceled)
+            #expect(entries.count == 1)
             #expect(entries.first { $0.audioFileURL == next.absoluteString }?.historyStatus == .completed)
             f.cleanup.applyPolicy(now: Date().addingTimeInterval(7200))
             #expect(!FileManager.default.fileExists(atPath: original.path))
@@ -204,6 +236,167 @@ struct DevRetentionTests {
         try #require(engine.recordingState == .recording)
         engine.currentSession = take
         return try #require(engine.recordedFile)
+    }
+
+    private func makeRecorder(in f: Fixture) -> (VoiceInkEngine, HeadlessPanel, SlowRecorder) {
+        let recorder = SlowRecorder()
+        let whisper = WhisperModelManager(modelsDirectory: f.folder)
+        let fluid = FluidAudioModelManager(defaults: f.defaults, modelsExist: { _ in false })
+        let models = Models(whisperModelManager: whisper, fluidAudioModelManager: fluid)
+        let engine = VoiceInkEngine(modelContext: f.context, whisperModelManager: whisper,
+                                    transcriptionModelManager: models, recorder: recorder, recordingCleanup: f.cleanup)
+        return (engine, HeadlessPanel(engine: engine), recorder)
+    }
+
+    @Test func cancelledAndSilentTakesKeepThreeRecentDictationsButBlockPasteLast() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        DevRetentionPolicy.keep.save(to: f.defaults)
+        f.cleanup.startMonitoring(modelContext: f.context)
+        let (engine, panel, recorder) = makeRecorder(in: f)
+        var deliveries = 0
+        var silences = 0
+        engine.pipeline.deliver = { _, _ in deliveries += 1; return .commandPosted }
+        engine.pipeline.reportSilence = { silences += 1 }
+        func record(_ words: String) async throws -> URL {
+            let take = Take()
+            take.text = words
+            let url = try await begin(take, on: engine, panel: panel)
+            await engine.toggleRecord()
+            return url
+        }
+        let first = try await record("First")
+        _ = try await record("Second")
+        _ = try await record("Third")
+        let recent = try DevRecentHistory.recentDictations(in: f.context)
+        #expect(recent.compactMap(\.historyText) == ["Third", "Second", "First"])
+        let latest = try #require(recent.first)
+        #expect(f.cleanup.allowsLast(latest, in: f.context))
+        for attempt in 1...3 {
+            let file: URL
+            if attempt == 3 {
+                file = try await record(" \n ")
+            } else {
+                file = try await begin(Take(), on: engine, panel: panel)
+                await panel.cancelRecording(.cancelShortcut)
+            }
+            #expect(!FileManager.default.fileExists(atPath: file.path))
+            let marker = f.recordings.appendingPathComponent(".pending/" + file.lastPathComponent + ".pending")
+            #expect(!FileManager.default.fileExists(atPath: marker.path))
+            #expect(try DevRecentHistory.recentDictations(in: f.context).map(\.id) == recent.map(\.id))
+            #expect(try f.context.fetchCount(FetchDescriptor<Transcription>()) == 3)
+            #expect(try f.context.fetchCount(FetchDescriptor<SessionMetric>()) == 3)
+            #expect(!f.cleanup.allowsLast(latest, in: f.context))
+            f.cleanup.startMonitoring(modelContext: f.context)
+            #expect(!f.cleanup.allowsLast(latest, in: f.context))
+        }
+        #expect(deliveries == 3 && silences == 1)
+        #expect(recorder.finishes == [.wordsReady, .wordsReady, .wordsReady, .noWords, .noWords, .noWords])
+        _ = try await record("Fourth")
+        let next = try DevRecentHistory.recentDictations(in: f.context)
+        #expect(next.compactMap(\.historyText) == ["Fourth", "Third", "Second"])
+        #expect(try f.context.fetchCount(FetchDescriptor<Transcription>()) == 4)
+        #expect(FileManager.default.fileExists(atPath: first.path))
+        let fourth = try #require(next.first)
+        #expect(f.cleanup.allowsLast(fourth, in: f.context))
+    }
+
+    @Test(arguments: [true, false])
+    func cancellationDuringRecognitionLeavesANewerSuccessAlone(keep: Bool) async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let policy: DevRetentionPolicy = keep ? .keep : .history(minutes: 0)
+        policy.save(to: f.defaults)
+        f.cleanup.startMonitoring(modelContext: f.context)
+        let (engine, panel, _) = makeRecorder(in: f)
+        var deliveries = 0
+        engine.pipeline.deliver = { _, _ in deliveries += 1; return .commandPosted }
+        let take = Take()
+        let file = try await begin(take, on: engine, panel: panel)
+        take.duringRecognition = {
+            await panel.cancelRecording(.cancelShortcut)
+            do {
+                _ = try await self.begin(Take(), on: engine, panel: panel)
+                await engine.toggleRecord()
+            } catch { Issue.record(error) }
+        }
+        await engine.toggleRecord()
+        #expect(deliveries == 1)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        let entries = try f.context.fetch(FetchDescriptor<Transcription>())
+        #expect(entries.count == (keep ? 1 : 0))
+        if keep {
+            let saved = try #require(entries.first)
+            #expect(f.cleanup.allowsLast(saved, in: f.context))
+            #expect(saved.historyText == "Second recording")
+            #expect(saved.audioFileURL.flatMap(f.cleanup.playableRecording) != nil)
+        }
+        engine.pipeline.reportSilence = {}
+        let silent = Take()
+        silent.text = ""
+        let emptyFile = try await begin(silent, on: engine, panel: panel)
+        await engine.toggleRecord()
+        #expect(!FileManager.default.fileExists(atPath: emptyFile.path))
+        #expect(try f.context.fetchCount(FetchDescriptor<Transcription>()) == entries.count)
+        #expect(try f.context.fetchCount(FetchDescriptor<SessionMetric>()) == 1)
+        if let saved = entries.first {
+            #expect(!f.cleanup.allowsLast(saved, in: f.context))
+        }
+    }
+
+    @Test func cancellingDuringDeliveryDiscardsOnlyTheUnpastedTake() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        DevRetentionPolicy.keep.save(to: f.defaults)
+        f.cleanup.startMonitoring(modelContext: f.context)
+        let (engine, panel, recorder) = makeRecorder(in: f)
+        engine.pipeline.reportDelivery = { _ in Issue.record("Offered to copy a cancelled take") }
+        engine.pipeline.deliver = { _, shouldCancel in
+            await panel.cancelRecording(.cancelShortcut)
+            #expect(shouldCancel())
+            return .commandNotPosted
+        }
+        let file = try await begin(Take(), on: engine, panel: panel)
+        await engine.toggleRecord()
+        #expect(recorder.finishes == [.noWords])
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(try f.context.fetchCount(FetchDescriptor<Transcription>()) == 0)
+        #expect(try f.context.fetchCount(FetchDescriptor<SessionMetric>()) == 0)
+    }
+
+    @Test(arguments: [true, false], [true, false])
+    func failedRecordingsRespectRetentionAndSurviveCancelledRetry(keep: Bool, inputFailure: Bool) async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let policy: DevRetentionPolicy = keep ? .keep : .history(minutes: 0)
+        policy.save(to: f.defaults)
+        f.cleanup.startMonitoring(modelContext: f.context)
+        let (engine, panel, _) = makeRecorder(in: f)
+        engine.pipeline.reportRecognitionFailure = { _, _ in }
+        engine.pipeline.reportSilence = { Issue.record("A failure was reported as silence") }
+        let take = Take()
+        take.fails = true
+        let file = try await begin(take, on: engine, panel: panel)
+        if inputFailure { await panel.cancelRecording(.inputFailure) }
+        else { await engine.toggleRecord() }
+        #expect(try DevRecentHistory.recentDictations(in: f.context).isEmpty)
+        #expect(FileManager.default.fileExists(atPath: file.path) == keep)
+        let entries = try f.context.fetch(FetchDescriptor<Transcription>())
+        #expect(entries.count == (keep ? 1 : 0))
+        guard keep else { return }
+        let saved = try #require(entries.first)
+        #expect(saved.historyStatus == .failed)
+        #expect(f.cleanup.canSelect(saved))
+        let request = AudioTranscriptionService.RetryRequest(original: saved, current: .english, choices: [], fallback: nil)
+        let retry = Transcription(text: "Attempt", duration: 1)
+        let accepted = try await request.applyOutput(to: retry, text: retry.text, languageCode: "en",
+                                                     choice: .cancel, using: nil, onFailure: { _ in .cancel })
+        #expect(!accepted)
+        // Even a late discard request cannot delete a completed History job.
+        f.cleanup.discardAttempt(saved, id: saved.id, at: file)
+        #expect(try f.context.fetch(FetchDescriptor<Transcription>()).map(\.id) == [saved.id])
+        #expect(saved.audioFileURL == file.absoluteString)
+        #expect(saved.audioFileURL.flatMap(f.cleanup.playableRecording) != nil)
     }
 
     @Test(arguments: [true, false], [true, false])
@@ -267,7 +460,254 @@ struct DevRetentionTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func bluetoothStartupWaitsForAudioAndNeverSignalsACancelledTake(cancel: Bool) async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        DevRetentionPolicy.history(minutes: 0).save(to: f.defaults)
+        let recorder = SlowRecorder()
+        recorder.sendFirstBuffer = false
+        let whisper = WhisperModelManager(modelsDirectory: f.folder)
+        let fluid = FluidAudioModelManager(defaults: f.defaults, modelsExist: { _ in false })
+        let models = Models(whisperModelManager: whisper, fluidAudioModelManager: fluid)
+        let engine = VoiceInkEngine(modelContext: f.context, whisperModelManager: whisper,
+                                    transcriptionModelManager: models, recorder: recorder, recordingCleanup: f.cleanup)
+        let panel = HeadlessPanel(engine: engine)
+        engine.pipeline.deliver = { _, _ in
+            Issue.record("A cancelled startup tried to paste")
+            return .commandNotPosted
+        }
+        panel.isMiniRecorderVisible = true
+        await engine.toggleRecord()
+        for _ in 0..<100 where recorder.input == nil { try await Task.sleep(for: .milliseconds(5)) }
+        let input = try #require(recorder.input)
+        input.select(transport: kAudioDeviceTransportTypeBluetooth)
+        // A cold start may send a brief signal, then a full second of
+        // zeros. Neither the timer nor the sound may fire during this gap.
+        [Int16](repeating: 2, count: 1280).withUnsafeBufferPointer(input.receive)
+        [Int16](repeating: 0, count: 16000).withUnsafeBufferPointer(input.receive)
+        [Int16](repeating: 1, count: 1919).withUnsafeBufferPointer(input.receive)
+        for _ in 0..<100 where !engine.recorderReadout.waitingForMic {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(engine.recorderReadout.waitingForMic)
+        #expect(engine.recordingState == .starting)
+        #expect(engine.recorderReadout.startedAt == nil)
+        #expect(engine.currentSession == nil)
+        #expect(recorder.readyCues == 0)
+        if cancel {
+            await panel.cancelRecording()
+            #expect(engine.recordingState == .idle)
+            #expect(!engine.recorderReadout.waitingForMic)
+            #expect(recorder.stops == 1)
+            recorder.sendFirstBuffer = true
+            _ = try await begin(Take(), on: engine, panel: panel)
+        }
+        [Int16(1)].withUnsafeBufferPointer(input.receive)
+        #expect(input.isReady)
+        if cancel {
+            // A late route callback from the cancelled take must not put
+            // the next recording back into its waiting state.
+            input.select(transport: kAudioDeviceTransportTypeBluetoothLE)
+            await Task.yield()
+        }
+        for _ in 0..<100 where engine.recordingState == .starting { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(engine.recordingState == .recording)
+        #expect(engine.recorderReadout.startedAt != nil)
+        #expect(!engine.recorderReadout.waitingForMic)
+        #expect(recorder.readyCues == 1)
+        #expect(panel.timeouts == 0)
+        await panel.cancelRecording()
+        #expect(engine.recordingState == .idle)
+        #expect(try f.context.fetch(FetchDescriptor<Transcription>()).isEmpty)
+    }
+
+    @Test(arguments: [true, false])
+    func silentStartupTimeoutClosesMicAndDiscardsOnlyTheEmptyTake(sendsZeros: Bool) async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        DevRetentionPolicy.keep.save(to: f.defaults)
+        let previous = try f.insert(.completed, audio: f.audio("previous.wav"))
+        f.cleanup.startMonitoring(modelContext: f.context)
+        #expect(f.cleanup.allowsLast(previous, in: f.context))
+        let (engine, panel, recorder) = makeRecorder(in: f)
+        recorder.sendFirstBuffer = false
+        if sendsZeros { recorder.startupAudio = [Int16](repeating: 0, count: 48000) }
+        panel.isMiniRecorderVisible = true
+        await engine.toggleRecord()
+        for _ in 0..<500 where panel.timeouts == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(panel.timeouts == 1)
+        #expect(!panel.recoverableTimeout)
+        #expect(recorder.stops == 1)
+        #expect(recorder.readyCues == 0)
+        #expect(recorder.finishes.isEmpty)
+        #expect(engine.recordingState == .idle)
+        #expect(!panel.isMiniRecorderVisible)
+        let file = try #require(recorder.started.first)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        let marker = f.recordings.appendingPathComponent(".pending/" + file.lastPathComponent + ".pending")
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+        #expect(try f.context.fetch(FetchDescriptor<Transcription>()).map(\.id) == [previous.id])
+        #expect(!f.cleanup.allowsLast(previous, in: f.context))
+        f.cleanup.startMonitoring(modelContext: f.context)
+        #expect(!f.cleanup.allowsLast(previous, in: f.context))
+        engine.pipeline.deliver = { _, _ in .commandPosted }
+        recorder.startupAudio = nil
+        recorder.sendFirstBuffer = true
+        _ = try await begin(Take(), on: engine, panel: panel)
+        await engine.toggleRecord()
+        let latest = try #require(DevRecentHistory.recentDictations(in: f.context).first)
+        #expect(latest.id != previous.id)
+        #expect(f.cleanup.allowsLast(latest, in: f.context))
+    }
+
+    enum StartupEnd: CaseIterable { case timeout, toggle, release, cancel, escape, chord }
+
+    @Test(arguments: StartupEnd.allCases, [true, false])
+    func interruptedBluetoothStartup(end: StartupEnd, keep: Bool) async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let policy: DevRetentionPolicy = keep ? .keep : .history(minutes: 0)
+        policy.save(to: f.defaults)
+        let previous = keep ? try f.insert(.completed, audio: f.audio("previous.wav"), age: 60) : nil
+        f.cleanup.startMonitoring(modelContext: f.context)
+        let (engine, panel, recorder) = makeRecorder(in: f)
+        engine.pipeline.deliver = { _, _ in Issue.record("Delivered a partial take"); return .commandPosted }
+        recorder.sendFirstBuffer = false
+        // Three seconds of signal with a 10 ms gap every 100 ms.
+        let cycle = [Int16](repeating: 1250, count: 1440) + [Int16](repeating: 0, count: 160)
+        recorder.startupAudio = Array(repeating: cycle, count: 30).flatMap { $0 }
+        panel.isMiniRecorderVisible = true
+        await engine.toggleRecord()
+        for _ in 0..<100 where recorder.started.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(engine.recordingState == .starting)
+        let input = try #require(recorder.input)
+        #expect(!input.isReady)
+        #expect(input.hasBufferedSignal)
+        switch end {
+        case .timeout: break
+        case .toggle: await panel.toggleMiniRecorder()
+        case .release: await panel.cancelRecording(.stopDuringStartup)
+        case .cancel: await panel.cancelRecording()
+        case .escape: await panel.cancelRecording(.cancelShortcut)
+        case .chord: await panel.cancelRecording(.interruptedShortcut)
+        }
+        for _ in 0..<500 where engine.recordingState != .idle { try await Task.sleep(for: .milliseconds(10)) }
+        let stopped = end == .timeout || end == .toggle || end == .release
+        let recover = stopped && keep
+        #expect(engine.recordingState == .idle)
+        #expect(!panel.isMiniRecorderVisible)
+        #expect(recorder.stops == 1 && recorder.readyCues == 0)
+        #expect(panel.timeouts == (stopped ? 1 : 0))
+        #expect(panel.recoverableTimeout == recover)
+        let file = try #require(recorder.started.first)
+        #expect(FileManager.default.fileExists(atPath: file.path) == recover)
+        #expect(try f.context.fetchCount(FetchDescriptor<SessionMetric>()) == 0)
+        f.cleanup.startMonitoring(modelContext: f.context)
+        let entries = try f.context.fetch(FetchDescriptor<Transcription>())
+        #expect(entries.count == (recover ? 2 : keep ? 1 : 0))
+        if let previous {
+            #expect(f.cleanup.allowsLast(previous, in: f.context) == (end == .chord))
+            #expect(try DevRecentHistory.recentDictations(in: f.context).map(\.id) == [previous.id])
+        }
+        if recover {
+            let saved = try #require(entries.first { $0.audioFileURL == file.absoluteString })
+            #expect(saved.historyStatus == .failed)
+            #expect(saved.duration == 3)
+            let audio = try AVAudioFile(forReading: file, commonFormat: .pcmFormatInt16, interleaved: false)
+            let samples = try #require(AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 4096))
+            let expected = try #require(recorder.startupAudio)
+            try #require(audio.length == expected.count)
+            // A read may return fewer samples than requested. Check every frame,
+            // including the partial final buffer, without logging the samples.
+            var offset = 0
+            while offset < expected.count {
+                try audio.read(into: samples)
+                let count = Int(samples.frameLength)
+                try #require(count > 0 && offset + count <= expected.count)
+                let data = try #require(samples.int16ChannelData)
+                let chunk = UnsafeBufferPointer(start: data[0], count: count)
+                let matches = chunk.elementsEqual(expected[offset..<(offset + count)])
+                #expect(matches)
+                offset += count
+            }
+            #expect(f.cleanup.canSelect(saved))
+            #expect(saved.audioFileURL.flatMap(f.cleanup.playableRecording) == file)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func filteredWordsAreRecoverableOnlyWhenHistoryIsEnabled(keep: Bool) async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let policy: DevRetentionPolicy = keep ? .keep : .history(minutes: 0)
+        policy.save(to: f.defaults)
+        f.cleanup.startMonitoring(modelContext: f.context)
+        let (engine, panel, _) = makeRecorder(in: f)
+        engine.pipeline.deliver = { _, _ in Issue.record("Pasted unfiltered output"); return .commandPosted }
+        engine.pipeline.reportSilence = { Issue.record("Discarded words as silence") }
+        var reports: [UUID?] = []
+        engine.pipeline.reportFilteredSpeech = { reports.append($0?.id) }
+        let take = Take()
+        take.text = "(Can we move the meeting?)"
+        let file = try await begin(take, on: engine, panel: panel)
+        await engine.toggleRecord()
+        let entries = try f.context.fetch(FetchDescriptor<Transcription>())
+        #expect(reports == [entries.first?.id])
+        #expect(FileManager.default.fileExists(atPath: file.path) == keep)
+        #expect(entries.count == (keep ? 1 : 0))
+        #expect(try f.context.fetchCount(FetchDescriptor<SessionMetric>()) == 0)
+        #expect(try DevRecentHistory.recentDictations(in: f.context).isEmpty)
+        if keep {
+            let saved = try #require(entries.first)
+            #expect(saved.historyStatus == .failed)
+            #expect(saved.audioFileURL.flatMap(f.cleanup.playableRecording) == file)
+            #expect(f.cleanup.canSelect(saved))
+        }
+    }
+
+    @Test func recogniserAnnotationsRemainDistinctFromWrappedSpeech() {
+        for marker in ["", "\n", "[BLANK_AUDIO]", "(music) [no speech]", "[Noise] …", "{silence}", "[applause]"] {
+            #expect(!TranscriptionOutputFilter.hasPotentialSpeech(marker))
+        }
+        for words in ["(I agree)", "[noise] [Bom dia]", "（こんにちは）", "(1)", "music"] {
+            #expect(TranscriptionOutputFilter.hasPotentialSpeech(words))
+        }
+    }
+
+    @Test func annotationsAloneLeaveNoRecordingOrRetry() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        DevRetentionPolicy.keep.save(to: f.defaults)
+        f.cleanup.startMonitoring(modelContext: f.context)
+        let (engine, panel, _) = makeRecorder(in: f)
+        var silences = 0
+        engine.pipeline.reportSilence = { silences += 1 }
+        engine.pipeline.deliver = { _, _ in Issue.record("Pasted an annotation"); return .commandPosted }
+        engine.pipeline.reportFilteredSpeech = { _ in Issue.record("Offered an empty take") }
+        let take = Take()
+        take.text = "[BLANK_AUDIO] (music)"
+        let file = try await begin(take, on: engine, panel: panel)
+        await engine.toggleRecord()
+        #expect(silences == 1)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(try f.context.fetchCount(FetchDescriptor<Transcription>()) == 0)
+    }
+
+    @Test(arguments: ["$1", #"$0\folder"#, "Total $15"])
+    func dictionaryReplacementsAreLiteral(replacement: String) throws {
+        let f = try Fixture()
+        defer { f.close() }
+        #expect(DictionaryService.addWordReplacement(original: "invoice", replacement: replacement,
+                                                     existing: [], context: f.context) == nil)
+        #expect(WordReplacementService.shared.applyReplacements(to: "invoice", using: f.context) == replacement)
+    }
+
     @Test func earlyOutputToggleIsScopedToOneSuccessfulStart() async throws {
+        final class Languages: PromptLanguages {
+            let current = DictationLanguage.english
+            var enabled: [DictationLanguage] { DictationLanguage.available }
+        }
         let f = try Fixture()
         defer { f.close() }
         DevRetentionPolicy.history(minutes: 0).save(to: f.defaults)
@@ -276,7 +716,8 @@ struct DevRetentionTests {
         let fluid = FluidAudioModelManager(defaults: f.defaults, modelsExist: { _ in false })
         let models = Models(whisperModelManager: whisper, fluidAudioModelManager: fluid)
         let ai = AIService(defaults: f.defaults, modelDirectory: f.folder, automaticallyInitialize: false)
-        let output = AIEnhancementService(aiService: ai, modelContext: f.context, defaults: f.defaults)
+        let output = AIEnhancementService(aiService: ai, modelContext: f.context, defaults: f.defaults,
+                                          languages: Languages())
         let engine = VoiceInkEngine(modelContext: f.context, whisperModelManager: whisper,
                                     transcriptionModelManager: models, enhancementService: output,
                                     recorder: recorder, recordingCleanup: f.cleanup)
@@ -311,6 +752,27 @@ struct DevRetentionTests {
         await panel.cancelRecording()
         _ = try await begin(Take(), on: engine, panel: panel)
         #expect(!output.isEnhancementEnabled)
+        await panel.cancelRecording()
+
+        let translation = CustomPrompt.translation(to: try #require(DictationLanguage.named("pt-PT")))
+        output.selectOutput(translation, for: .idle)
+        recorder.duringStart = {
+            guard let id = engine.activeRecordingStartID else { Issue.record("No active take"); return }
+            engine.toggleRecordingOutput(for: id)
+            engine.toggleRecordingOutput(for: id)
+            #expect(output.output(for: .starting) == translation)
+        }
+        _ = try await begin(Take(), on: engine, panel: panel)
+        #expect(output.output(for: .recording)?.id == PredefinedPrompts.defaultPromptId)
+        #expect(output.output(for: .idle) == translation)
+        await panel.cancelRecording()
+        _ = try await begin(Take(), on: engine, panel: panel)
+        #expect(output.output(for: .recording) == translation)
+        let id = try #require(engine.activeRecordingStartID)
+        engine.toggleRecordingOutput(for: id)
+        #expect(output.output(for: .recording) == nil)
+        engine.toggleRecordingOutput(for: id)
+        #expect(output.output(for: .recording)?.id == PredefinedPrompts.defaultPromptId)
         await panel.cancelRecording()
     }
 
@@ -370,6 +832,7 @@ struct DevRetentionTests {
             #expect(recorder.finishes == [.noWords])
             #expect(engine.recordedFile == nil)
             #expect(engine.recordingState == .idle)
+            #expect(FileManager.default.fileExists(atPath: file.path))
             panel.isMiniRecorderVisible = true
             await engine.toggleRecord()
             #expect(engine.recordingState == .starting)
@@ -380,9 +843,8 @@ struct DevRetentionTests {
         #expect(recorder.started == [file])
         #expect(recorder.finishes == [.noWords])
         let entries = try f.context.fetch(FetchDescriptor<Transcription>())
-        #expect(entries.count == 1)
-        #expect(entries.first?.audioFileURL == file.absoluteString)
-        #expect(entries.first?.historyStatus == .canceled)
+        #expect(entries.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
     @Test func fallbackStoreCannotDeleteFilesOrCompleteMigration() throws {

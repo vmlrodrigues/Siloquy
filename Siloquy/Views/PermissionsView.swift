@@ -214,7 +214,8 @@ struct PermissionsView: View {
                         NotificationCenter.default.post(name: .replaySetup, object: nil)
                     }
                 }
-                Link("How permissions work on your Mac", destination: SiloquyGuide.permissions.url)
+                Button("How permissions work on your Mac") { SiloquyGuide.permissions.open() }
+                    .buttonStyle(.link)
             } footer: {
                 Text("Check permissions, choose a language and try dictating a sentence.")
             }

@@ -1,6 +1,7 @@
 #if SILOQUY_REDESIGN
 import AppKit
 import Carbon.HIToolbox
+import SwiftUI
 import Testing
 @testable import Siloquy
 
@@ -105,6 +106,48 @@ struct DevUpgradeTests {
         DevUpgrade.begin(in: defaults, domain: suite)
         #expect(DevUpgrade.shouldPresent(in: defaults))
         #expect(!DevUpgrade.Summary(defaults).hasPersonalChanges)
+    }
+
+    @Test func originalUsersCanGetWritingToolsWithoutBeingRequiredToDownload() throws {
+        let f = try GemmaUpdateTests.Fixture()
+        defer { f.cleanUp() }
+        let defaults = f.defaults
+        defaults.set(true, forKey: "hasCompletedOnboarding")
+        defaults.set(true, forKey: "resetEnhancementPerDictation")
+        defaults.set(GemmaService.e4b.id, forKey: "localModelSelectedID")
+        DevUpgrade.begin(in: defaults, domain: f.root.lastPathComponent)
+        let summary = DevUpgrade.Summary(defaults)
+        #expect(!summary.usedWriting)
+        #expect(summary.writingSetup(for: f.service, startsEnhanced: false) == .optional)
+        #expect(summary.writingSetup(for: f.service, startsEnhanced: true) == .restore)
+        #expect(summary.nextStep(speechReady: true, canPrepareSpeech: false, translationNeedsSetup: false,
+                                 microphoneUnavailable: false, hasRecordingOverride: false) == nil)
+        let offer = UpgradeWritingTools(gemma: f.service, setup: .optional)
+        let size = NSHostingController(rootView: offer).sizeThatFits(in: CGSize(width: 562, height: 400))
+        #expect(size.width <= 562)
+        #expect(size.height > 0 && size.height < 175)
+        #expect(!f.service.isModelDownloaded)
+        #expect((f.service.downloadStates[f.model.id] ?? .notDownloaded) == .notDownloaded)
+        DevUpgrade.acknowledge(in: defaults)
+        DevUpgrade.begin(in: defaults, domain: f.root.lastPathComponent)
+        #expect(!DevUpgrade.shouldPresent(in: defaults))
+        #expect(defaults.bool(forKey: "resetEnhancementPerDictation"))
+    }
+
+    @Test func upgradeOffersSetupOnlyForMissingOrUnusableWritingTools() throws {
+        let f = try GemmaUpdateTests.Fixture()
+        defer { f.cleanUp() }
+        f.defaults.set(["localModelSelectedID": "gemma4-e2b"], forKey: DevUpgrade.snapshotKey)
+        let summary = DevUpgrade.Summary(f.defaults)
+        #expect(summary.writingSetup(for: f.service, startsEnhanced: false) == .restore)
+        let legacy = f.local.deletingLastPathComponent().appendingPathComponent(try #require(f.model.legacyFilename))
+        for file in [legacy, f.local, f.shared] {
+            try Data("old".utf8).write(to: file)
+            f.service.refreshDownloadStates()
+            #expect(summary.writingSetup(for: f.service, startsEnhanced: false) == nil)
+            #expect(summary.writingSetup(for: f.service, startsEnhanced: true) == nil)
+            try FileManager.default.removeItem(at: file)
+        }
     }
 
     @Test func aSingleShortcutNoticeStaysInlineUnlessThereIsMoreToReview() throws {

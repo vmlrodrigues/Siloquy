@@ -16,12 +16,14 @@ struct DevRecordingSettings: View {
         Form {
             Section("Recording") {
                 DevMicrophonePicker()
-                Toggle("Show words as I speak", isOn: $livePreview)
-                Toggle("Play dictation sounds", isOn: $sounds.isEnabled)
-                Toggle("Mute other audio while recording", isOn: $media.isSystemMuteEnabled)
-                LegacyMediaSetting()
+                Group {
+                    Toggle("Show words as I speak", isOn: $livePreview)
+                    Toggle("Play dictation sounds", isOn: $sounds.isEnabled)
+                    Toggle("Mute other audio while recording", isOn: $media.isSystemMuteEnabled)
+                    LegacyMediaSetting()
+                }
+                .disabled(engine.recordingState != .idle)
             }
-            .disabled(engine.recordingState != .idle)
 
             Section {
                 Toggle("Restore the clipboard after pasting", isOn: $restoreClipboard)

@@ -486,7 +486,9 @@ struct VoiceInkApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        // SwiftUI derives the saved frame key from the scene ID. An implicit
+        // ID includes private view type names that can change between launches.
+        WindowGroup(id: WindowManager.mainSceneID) {
             #if SILOQUY_REDESIGN
             if setupLaunch.checking {
                 // Resolve the launch route before presenting Home, the upgrade
@@ -515,7 +517,7 @@ struct VoiceInkApp: App {
 
             #if SILOQUY_REDESIGN
             CommandGroup(replacing: .help) {
-                Link("Siloquy Help", destination: SiloquyGuide.use.url)
+                Button("Siloquy Help") { SiloquyGuide.use.open() }
                     .keyboardShortcut("?", modifiers: .command)
             }
             CommandGroup(replacing: .appSettings) {

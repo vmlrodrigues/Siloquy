@@ -12,11 +12,13 @@ struct DevUpgradeView: View {
     @State private var showingDetails = false
     private let summary = DevUpgrade.Summary(.standard)
 
-    private var needsWriting: Bool {
-        gemma.needsSetup && (summary.usedWriting || writing.startsEnhanced)
+    private var writingSetup: DevUpgrade.Summary.WritingSetup? {
+        summary.writingSetup(for: gemma, startsEnhanced: writing.startsEnhanced)
     }
 
-    private var hasDownloads: Bool { languages.needsOfflinePreparation || needsWriting }
+    // An optional first download shouldn't displace a shortcut warning or
+    // make a working dictation setup look incomplete.
+    private var hasDownloads: Bool { languages.needsOfflinePreparation || writingSetup == .restore }
 
     private var nextStep: DevUpgrade.NextStep? {
         guard languages.checkedAppleLocales else { return nil }
@@ -133,6 +135,11 @@ struct DevUpgradeView: View {
                     .font(.system(size: 15))
                     .lineSpacing(3).padding(.top, 10).padding(.bottom, 16)
 
+                if let writingSetup {
+                    UpgradeWritingTools(gemma: gemma, setup: writingSetup)
+                        .padding(.bottom, 18)
+                }
+
                 HStack(alignment: .top, spacing: 22) {
                     Text("What’s gone").frame(width: 160, alignment: .leading)
                     Text("What happens now")
@@ -200,11 +207,9 @@ struct DevUpgradeView: View {
                 if languages.needsOfflinePreparation {
                     section("Offline dictation") { DevOfflinePreparation() }
                 }
-                if needsWriting {
-                    section("Optional writing tools") {
-                        Text("Refining and translating need Gemma. You can dictate without it.")
-                        DevGemmaStatus(gemma: gemma)
-                    }
+                if let writingSetup {
+                    Divider()
+                    UpgradeWritingTools(gemma: gemma, setup: writingSetup)
                 }
                 if !summary.shortcutNotes.isEmpty {
                     section("Keyboard shortcuts") {
@@ -219,7 +224,7 @@ struct DevUpgradeView: View {
                         ForEach(summary.personalNotes, id: \.self) { Text($0) }
                     }
                 }
-                if !hasDownloads && !summary.hasPersonalChanges {
+                if !hasDownloads && writingSetup == nil && !summary.hasPersonalChanges {
                     Label("Ready for offline use", systemImage: "checkmark.circle")
                 }
             }
@@ -235,6 +240,23 @@ struct DevUpgradeView: View {
             Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             content()
         }
+    }
+}
+
+struct UpgradeWritingTools: View {
+    @ObservedObject var gemma: GemmaService
+    let setup: DevUpgrade.Summary.WritingSetup
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(setup == .optional ? "Optional writing tools" : "Set up writing tools")
+                .font(.headline).accessibilityAddTraits(.isHeader)
+            Text("Gemma refines and translates on this Mac. You can keep dictating with Original.")
+                .fixedSize(horizontal: false, vertical: true)
+            DevGemmaStatus(gemma: gemma)
+        }
+        .padding(14)
+        .background(Color.siloquyAccent.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 #endif

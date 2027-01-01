@@ -9,9 +9,15 @@ enum RecordingState: Equatable {
     case busy
 }
 
-/// A recording started by the first key of a chord was never a dictation.
 enum RecordingCancellation {
     case standard
     case cancelShortcut
+    /// The first key of a chord was never a dictation.
     case interruptedShortcut
+    /// A second tap or push-to-talk release while the microphone was starting.
+    case stopDuringStartup
+    /// The microphone delivered no usable audio before the startup deadline.
+    case noInput
+    /// A device or session failed after capture may have started.
+    case inputFailure
 }

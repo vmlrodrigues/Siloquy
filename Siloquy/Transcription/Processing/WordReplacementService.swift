@@ -46,7 +46,7 @@ class WordReplacementService {
                             in: modifiedText,
                             options: [],
                             range: range,
-                            withTemplate: replacementText
+                            withTemplate: NSRegularExpression.escapedTemplate(for: replacementText)
                         )
                     }
                 } else {

@@ -550,7 +550,7 @@ final class RecordingShortcutModeHandler {
         guard !isShortcutPressed, canHandleShortcutAction() else { return }
         switch recordingState() {
         case .starting:
-            await cancelRecording(.standard)
+            await cancelRecording(.stopDuringStartup)
             return
         case .recording:
             await toggleMiniRecorder()
@@ -619,7 +619,7 @@ final class RecordingShortcutModeHandler {
         guard mode == .pushToTalk || (mode == .hybrid && duration >= hybridPressThreshold),
               canHandleShortcutAction() else { return }
         switch recordingState() {
-        case .starting: await cancelRecording(.standard)
+        case .starting: await cancelRecording(.stopDuringStartup)
         case .recording: await toggleMiniRecorder()
         default: break
         }

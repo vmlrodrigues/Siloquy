@@ -381,7 +381,7 @@ struct DevOutputActionTests {
             #expect(engine.output(for: .idle) == nil)
             #expect(engine.output(for: .recording) == nil)
             #expect(!FileOutput(service: engine).enhance)
-            engine.isEnhancementEnabled.toggle()
+            engine.toggleRecordingRefinement()
             #expect(engine.output(for: .recording)?.id == PredefinedPrompts.defaultPromptId)
             #expect(engine.output(for: .idle) == nil)
             #expect(defaults.data(forKey: "customPromptsV2") == original)
@@ -493,6 +493,64 @@ struct DevOutputActionTests {
         restarted.restoreSelectionForCurrentLanguage()
         #expect(restarted.output(for: .idle)?.id == PredefinedPrompts.defaultPromptId)
         #expect(restarted.sourcesTranslating(to: swedish).isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func optionRefinesPortugueseAcrossLanguageChangesAndRestarts(legacy: Bool) throws {
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let portuguese = try #require(DictationLanguage.named("pt-PT"))
+        let english = CustomPrompt.translation(to: .english)
+        languages.enabled = [.english, portuguese]
+        if legacy {
+            defaults.set(true, forKey: "isAIEnhancementEnabled")
+            defaults.set(true, forKey: "resetEnhancementPerDictation")
+            defaults.set([portuguese.id: english.id.uuidString], forKey: "selectedPromptByDictationLanguage")
+        }
+        for _ in 0..<2 {
+            languages.current = portuguese
+            let engine = try service(defaults)
+            let slots = engine.promptSlots.map { $0?.id }
+            #expect(slots == [PredefinedPrompts.defaultPromptId, english.id, nil])
+            if legacy { #expect(engine.activePrompt == english) }
+            #expect(engine.output(for: .recording) == nil)
+            engine.toggleRecordingRefinement()
+            let refined = try #require(engine.output(for: .recording))
+            #expect(refined.id == PredefinedPrompts.defaultPromptId)
+            #expect(!refined.isTranslation)
+            #expect(EmberOutput(source: portuguese, prompt: refined).label == "\(portuguese.flag) Refine")
+            let message = engine.getSystemMessage(transcriptionLanguageCode: "pt", activePrompt: refined,
+                                                  sourceLanguage: portuguese)
+            #expect(message.hasPrefix(LocalizedEnhancementPrompts.portuguesePT))
+            engine.toggleRecordingRefinement()
+            #expect(engine.output(for: .recording) == nil)
+
+            // The numbered shortcut explicitly chooses English for one take.
+            engine.chooseLivePrompt(english)
+            #expect(engine.output(for: .recording) == english)
+            engine.toggleRecordingRefinement()
+            #expect(engine.output(for: .recording) == nil)
+            engine.toggleRecordingRefinement()
+            #expect(engine.output(for: .recording) == refined)
+            engine.applyPerDictationEnhancementDefault()
+            #expect(engine.output(for: .recording) == nil)
+
+            languages.current = .english
+            engine.refreshPromptSlots()
+            engine.restoreSelectionForCurrentLanguage()
+            engine.selectOutput(refined, for: .idle)
+            engine.toggleRecordingRefinement()
+            #expect(engine.output(for: .recording) == nil)
+            engine.toggleRecordingRefinement()
+            #expect(engine.output(for: .recording) == refined)
+            #expect(engine.output(for: .idle) == refined)
+            languages.current = portuguese
+            engine.refreshPromptSlots()
+            engine.restoreSelectionForCurrentLanguage()
+            #expect(engine.output(for: .idle) == nil)
+            #expect(engine.promptSlots.map { $0?.id } == slots)
+            if legacy { #expect(engine.activePrompt == english) }
+        }
     }
 
     @Test func oneOffActionAndToggleNeverChangeTheNextRecording() throws {
@@ -629,8 +687,8 @@ struct DevOutputActionTests {
         #expect(engine.promptSlots.map { $0?.id } == [standard.id, nil, translation.id])
         engine.selectOutput(translation, for: .idle)
         engine.selectOutput(nil, for: .idle)
-        engine.isEnhancementEnabled.toggle()
-        #expect(engine.output(for: .recording) == translation)
+        engine.toggleRecordingRefinement()
+        #expect(engine.output(for: .recording) == standard)
         #expect(engine.output(for: .idle) == nil)
         languages.current = portuguese
         engine.refreshPromptSlots()

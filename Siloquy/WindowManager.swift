@@ -5,13 +5,14 @@ import OSLog
 class WindowManager: NSObject {
     static let shared = WindowManager()
 
+    // SwiftUI uses this for saved frames. The AppKit identifiers below
+    // describe the current role of that same window.
+    static let mainSceneID = "siloquy-main"
     private static let mainWindowIdentifier = NSUserInterfaceItemIdentifier("com.victorrodrigues.siloquy.mainWindow")
     private static let onboardingWindowIdentifier = NSUserInterfaceItemIdentifier("com.victorrodrigues.siloquy.onboardingWindow")
-    private static let mainWindowAutosaveName = NSWindow.FrameAutosaveName("SiloquyMainWindowFrame")
 
     private let logger = Logger(subsystem: "com.victorrodrigues.siloquy", category: "WindowManager")
     private weak var mainWindow: NSWindow?
-    private var didApplyInitialPlacement = false
     #if SILOQUY_REDESIGN
     let workspaceRequests = WorkspaceRequests()
 
@@ -73,8 +74,8 @@ class WindowManager: NSObject {
         window.isOpaque = true
         window.isMovableByWindowBackground = false
         window.minSize = NSSize(width: 0, height: 0)
-        window.setFrameAutosaveName(Self.mainWindowAutosaveName)
-        applyInitialPlacementIfNeeded(to: window)
+        // SwiftUI has already restored the scene's frame, including display
+        // changes. Keep that placement when switching between setup and Home.
         registerMainWindowIfNeeded(window)
 
         if suppressInitialWindow {
@@ -109,7 +110,6 @@ class WindowManager: NSObject {
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.title = "Siloquy · Setup"
         window.standardWindowButton(.closeButton)?.isEnabled = false
-        if !didApplyInitialPlacement { window.center() }
         window.isOpaque = false
         window.minSize = NSSize(width: 900, height: 620)
         window.makeKeyAndOrderFront(nil)
@@ -167,15 +167,6 @@ class WindowManager: NSObject {
         }
     }
     
-    private func applyInitialPlacementIfNeeded(to window: NSWindow) {
-        guard !didApplyInitialPlacement else { return }
-        // Attempt to restore previous frame if one exists; otherwise fall back to a centered placement
-        if !window.setFrameUsingName(Self.mainWindowAutosaveName) {
-            window.center()
-        }
-        didApplyInitialPlacement = true
-    }
-    
     private func resolveMainWindow() -> NSWindow? {
         if let window = mainWindow {
             return window
@@ -203,7 +194,6 @@ extension WindowManager: NSWindowDelegate {
             logger.notice("windowWillClose: main window closing, clearing weak reference")
             window.orderOut(nil)
             mainWindow = nil
-            didApplyInitialPlacement = false
         }
     }
     

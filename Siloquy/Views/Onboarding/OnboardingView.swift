@@ -607,9 +607,10 @@ struct OnboardingView: View {
                 .disabled(studio.isRecording || !download.canFinish)
             }
             #if SILOQUY_REDESIGN
-            Link(destination: step.guide.url) {
+            Button { step.guide.open() } label: {
                 Label("Setup guide", systemImage: "book")
             }
+            .buttonStyle(.link)
             .fixedSize()
             .disabled(studio.isRecording)
             .help("Open the guide for this step in your browser")

@@ -6,8 +6,8 @@
   <meta name="description" content="Use Siloquy on your Mac. Learn the keyboard shortcuts, paste your last result, refine or translate a dictation, or set up the app.">
   <title>Using Siloquy — Shortcuts, setup and help</title>
   <link rel="icon" href="siloquy.svg?v=38631f8d7f">
-  <link rel="stylesheet" href="site.css?v=8e9760ce8e">
-  <script defer src="site.js?v=23774a9cf5"></script>
+  <link rel="stylesheet" href="site.css?v=94cfe7d22a">
+  <script defer src="site.js?v=da4891980d"></script>
 </head>
 <body class="guide">
 <a class="skip for-use" href="#use">Skip to instructions</a>
@@ -44,8 +44,8 @@
           <h2>Keyboard shortcuts</h2>
           <p>These are the defaults with <a href="#permissions">automatic paste</a>. Check or change them in <strong>Settings → Keyboard shortcuts</strong>.</p>
           <dl class="keys">
-            <dt><kbd>Right ⌘</kbd></dt><dd><strong>Dictate.</strong> Tap to start and stop, or hold Right Command and release to finish.</dd>
-            <dt><kbd>Option ⌥</kbd></dt><dd><strong>Switch output.</strong> Tap either Option key while speaking to switch between Original and your <a href="#writing-tools">writing tool</a>, even while holding Right Command.</dd>
+            <dt><kbd>Right ⌘</kbd></dt><dd><strong>Dictate.</strong> Tap to start and stop, or hold Right Command and release to finish. <a href="#bluetooth-mic">Using AirPods?</a> Wait for the timer before you speak.</dd>
+            <dt><kbd>Option ⌥</kbd></dt><dd><strong>Switch output.</strong> Tap either Option key while speaking to switch between Original and <a href="#writing-tools">Refine wording</a>, even while holding Right Command.</dd>
             <dt><kbd aria-label="Shift Command R">⇧⌘R</kbd></dt><dd><strong><a href="#paste-last">Paste last result.</a></strong> Click where you want your last dictation and press Shift–Command–R.</dd>
             <dt><kbd>Esc</kbd> <kbd>Esc</kbd></dt><dd><strong>Cancel.</strong> Press Escape twice within 1.5 seconds. The first press shows a reminder.</dd>
           </dl>
@@ -74,7 +74,7 @@
           <p>Dictated a reply in the wrong window? Click in the right one and press <kbd>⇧⌘R</kbd> (Shift–Command–R). With <a href="#permissions">automatic paste</a>, this works across apps by default.</p>
           <p>You get the refined or translated text if it’s available. Otherwise you get the original. To always paste the original, set a separate shortcut under <strong>Settings → Keyboard shortcuts → More shortcuts → History and dictionary → Paste last original transcript</strong>.</p>
           <p>Already use <kbd>⇧⌘R</kbd> in another app? Open <strong>Settings → Keyboard shortcuts → Paste last result</strong>. Click the keys to change them or the × to clear them. Siloquy keeps your saved shortcuts when you upgrade.</p>
-          <aside><strong>Nothing to paste?</strong> Siloquy only checks the newest entry. After a cancellation or a silent recording it won’t paste an older message by mistake. Look for earlier dictations in <a href="#history">All history</a>. Immediate deletion leaves no saved text to paste again.</aside>
+          <aside><strong>Nothing to paste?</strong> If you cancel, the microphone times out or Siloquy hears no speech, Paste last result won’t paste an older message by mistake. Look for earlier dictations in <a href="#history">All history</a>. Immediate deletion leaves no saved text to paste again.</aside>
           <details>
             <summary>When should I use Retry last transcription?</summary>
             <p>Use <strong>Paste last result</strong> if the text is right but landed in the wrong place. If transcription failed and the recording is still available, choose <strong>Retry last transcription</strong> from the Siloquy menu. Siloquy processes the audio again and copies the new result. Press <kbd>⌘V</kbd> to paste it.</p>
@@ -84,7 +84,8 @@
           <h2>Refine and translate</h2>
           <p>On Home, <strong>Dictation language</strong> is what you speak. <strong>Default output</strong> is what you want to write. Siloquy remembers a separate choice for each language. To refine or translate, <a href="#gemma">download Gemma</a> once.</p>
           <h3>Keep your wording or refine it</h3>
-          <p>Choose <strong>Original</strong> to skip AI edits. While speaking, tap <kbd>Option ⌥</kbd> to switch to your writing tool and tap again to go back. Press <kbd>⌘1</kbd> to choose <strong>Refine wording</strong> directly, even if you usually translate.</p>
+          <p>Choose <strong>Original</strong> to skip AI edits. Tap <kbd>Option ⌥</kbd> while speaking to refine your words in the same language. Tap again for Original.</p>
+          <p>If you’re translating, the first tap returns to Original. Tap again to refine, or press <kbd>⌘1</kbd> to go straight to Refine wording. To translate again, use the <a href="#number-keys">number shortcuts</a>.</p>
           <p>Prefer a click? Use <strong>This dictation → Refine wording</strong> on Home while recording. To refine every time, choose <strong>Default output → Refine wording</strong> before you start.</p>
           <h3 id="translate">Speak Dutch and write in English</h3>
           <ol>
@@ -114,7 +115,8 @@
         </section>
         <section id="history">
           <h2>History and privacy</h2>
-          <p>Open <strong>Home → Recent dictations</strong> and expand an entry. Switch between <strong>Original</strong> and the result, then click the copy icon beside the version you want.</p>
+          <p><strong>Home → Recent dictations</strong> shows your last three saved dictations with text. Expand an entry, switch between <strong>Original</strong> and the result, then click the copy icon beside the version you want.</p>
+          <p>If you cancel or Siloquy hears no speech, it discards the recording. Earlier entries stay in <strong>All history</strong>. If transcription fails, you can retry there while the audio is still available.</p>
           <p>Forgot to refine a sentence? Click <strong>Refine wording</strong> on the saved entry or open its menu to translate. Copy the new result into your document. If you see <strong>Original language…</strong> on an older recording, choose the language you spoke first.</p>
           <h3>Find or delete a dictation</h3>
           <p>Open <strong>All history</strong> on Home and search for a phrase. Select the circle beside each entry you want to remove, click <strong>Delete</strong> and review the confirmation.</p>
@@ -137,6 +139,30 @@
         </section>
         <section id="help">
           <h2>Troubleshooting</h2>
+          <h3 id="bluetooth-mic">Why do my AirPods miss the first few words?</h3>
+          <p>The microphone can take a moment to wake up, even if you’re already listening through your AirPods. This can happen with other Bluetooth headsets too.</p>
+          <p>Start dictation as usual. <strong>Wait for the timer before you speak.</strong> You’ll see it even with dictation sounds off.</p>
+          <div class="mic-cues">
+            <figure>
+              <div class="mic-recorder" aria-hidden="true">
+                <span class="mic-spinner"></span>
+                <span>Starting mic</span>
+              </div>
+              <figcaption>“Starting mic” means wait.</figcaption>
+            </figure>
+            <figure>
+              <div class="mic-recorder" aria-hidden="true">
+                <svg width="26" height="24" viewBox="0 0 26 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round">
+                  <path d="M3 10v4 M8 6v12 M13 2v20 M18 8v8 M23 10v4" transform="translate(2) skewX(-10)"/>
+                </svg>
+                <span class="mic-time">0:00</span>
+                <span class="mic-output">Original</span>
+              </div>
+              <figcaption>Timer showing? Start talking.</figcaption>
+            </figure>
+          </div>
+          <p>If the timer never starts, try again. If you see a <strong>History</strong> button, Siloquy caught some audio. You can listen to it there and retry the transcription.</p>
+          <p><strong>Prefer to speak straight away?</strong> In Siloquy, open <strong>Settings → Recording and microphone</strong>. Under <strong>Microphone</strong>, choose your Mac’s built-in microphone if it has one. You can still listen through your AirPods.</p>
           <details>
             <summary>I allowed access but nothing appears when I dictate.</summary>
             <p>If Home says <strong>Shortcuts unavailable</strong>, look for <strong>Restart Siloquy</strong> on Home or in <strong>Settings → Permissions</strong>. Finish any recordings or downloads, then click it. If access starts working on its own, the button disappears. If you see <strong>Review permissions</strong>, check access there.</p>
@@ -259,8 +285,8 @@
   </div>
 </main>
 <footer class="wrap">
-  <p><a href="index.html">Siloquy for Mac</a> · Free and open source</p>
-  <nav aria-label="Footer"><a href="https://github.com/vmlrodrigues/Siloquy">GitHub ↗</a><a href="https://github.com/vmlrodrigues/Siloquy/releases">Releases</a></nav>
+  <p><a href="index.html">Siloquy for Mac</a> · <a href="about.html">About Siloquy</a></p>
+  <nav aria-label="Footer"><a href="iphone.html">iPhone</a><a href="iphone-privacy.html">iPhone privacy</a><a href="https://github.com/vmlrodrigues/Siloquy">GitHub ↗</a><a href="https://github.com/vmlrodrigues/Siloquy/releases">Releases</a></nav>
 </footer>
 </body>
 </html>

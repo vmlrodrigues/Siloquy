@@ -166,6 +166,17 @@ struct InlineHistoryView: View {
             Text("The text will be permanently removed from History. Any remaining recordings will stay on disk and won’t be linked to History.")
         }
         .onReceive(NotificationCenter.default.publisher(for: .transcriptionDeleted)) { notification in
+            // A cancelled pipeline can finish after a newer take. Remove
+            // only its pending row without disturbing any saved selection.
+            if let id = notification.object as? UUID {
+                displayedTranscriptions.removeAll { $0.id == id }
+                if expandedId == id { expandedId = nil }
+                if panelTranscriptionId == id {
+                    panelTranscriptionId = nil
+                    isPanelPresented = false
+                }
+                return
+            }
             // Expiry of an older item doesn't change the latest-item query.
             guard notification.object is TranscriptionAutoCleanupService else { return }
             selectedTranscriptions.removeAll()

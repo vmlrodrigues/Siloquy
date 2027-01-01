@@ -40,9 +40,13 @@ class SoundManager: ObservableObject {
         setupSounds()
     }
 
-    func playStartSound() {
-        guard isSoundFeedbackEnabled else { return }
-        playbackEngine.playStartSound()
+    func playStartSound(for cue: RecordingStartCue? = nil,
+                        afterStart: (@MainActor @Sendable () -> Void)? = nil) {
+        guard isSoundFeedbackEnabled else {
+            afterStart?()
+            return
+        }
+        playbackEngine.playStartSound(for: cue, afterStart: afterStart)
     }
 
     func playStopSound() {

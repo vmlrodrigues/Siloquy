@@ -68,6 +68,18 @@ class TranscriptionPipeline {
     var recoverTranslation: (TranslationRecovery, AIEnhancementService, Transcription?) -> Void = { recovery, service, savedItem in
         recovery.offer(using: service, savedItem: savedItem)
     }
+    var reportFilteredSpeech: (Transcription?) -> Void = { saved in
+        let retained = saved?.hasRecoverableRecording == true && DevRetentionPolicy.current != .history(minutes: 0)
+        NotificationManager.shared.showNotification(
+            context: .recordingResult,
+            title: retained ? "No words were left after filtering. Check the recording in History."
+                            : "No words were left after filtering. Try dictating again.",
+            type: .warning, duration: 8,
+            actionButton: retained ? ("History", {
+                WindowManager.shared.showMainWindow(at: ViewType.history.rawValue)
+            }) : nil
+        )
+    }
     var reportSilence: () -> Void = {
         NotificationManager.shared.showNotification(context: .recordingResult, title: "No speech detected. Nothing was pasted.", type: .warning)
     }
@@ -91,6 +103,7 @@ class TranscriptionPipeline {
     ///   - model: The transcription model to use.
     ///   - session: An active streaming session if one was prepared, otherwise nil.
     ///   - onFinish: Reports the outcome to the recorder that owns this take.
+    ///   - onDiscard: Releases this take's pending History row and audio once recognition has stopped.
     ///   - onStateChange: Called when the pipeline moves to a new recording state (e.g. `.enhancing`).
     ///   - shouldCancel: Returns true if the user requested cancellation.
     ///   - onCancel: Called when cancellation is detected to cancel active session state.
@@ -101,6 +114,7 @@ class TranscriptionPipeline {
         model: any TranscriptionModel,
         session: TranscriptionSession?,
         onFinish: (DictationFinish) -> Void = { _ in },
+        onDiscard: () -> Void = {},
         onStateChange: @escaping (RecordingState) -> Void,
         shouldCancel: () -> Bool,
         onCancel: @escaping () async -> Void,
@@ -138,9 +152,11 @@ class TranscriptionPipeline {
 
         func finishCanceledTranscription() async {
             await onCancel()
-            #if !SILOQUY_REDESIGN
+            #if SILOQUY_REDESIGN
+            if !removed { transcription.markAsCanceledTranscription() }
+            onDiscard()
+            #else
             await restorePromptDetectionSettingsIfNeeded()
-            #endif
 
             let canceledDuration: TimeInterval?
             if transcription.duration > 0 {
@@ -160,6 +176,7 @@ class TranscriptionPipeline {
             } catch {
                 logger.error("Failed to save canceled transcription: \(error.localizedDescription, privacy: .public)")
             }
+            #endif
         }
 
         if shouldCancel() {
@@ -203,10 +220,22 @@ class TranscriptionPipeline {
 
             #if SILOQUY_REDESIGN
             guard !cleanedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                transcription.transcriptionStatus = TranscriptionStatus.completed.rawValue
+                // Preserve a retryable failure under the user's retention policy.
+                // Never paste unfiltered model output or count this as a success.
+                if TranscriptionOutputFilter.hasPotentialSpeech(result.text) {
+                    transcription.text = "Transcription Failed: No words were left after filtering."
+                    transcription.transcriptionStatus = TranscriptionStatus.failed.rawValue
+                    await onDismiss()
+                    guard !removed else { return }
+                    if shouldCancel() { await finishCanceledTranscription(); return }
+                    let saved = saveTranscriptionAndPostCompletion()
+                    onFinish(.noWords)
+                    reportFilteredSpeech(wasAttached && saved ? transcription : nil)
+                    return
+                }
+                onDiscard()
                 await onDismiss()
-                guard !removed, !shouldCancel() else { return }
-                saveTranscriptionAndPostCompletion()
+                guard !shouldCancel() else { return }
                 onFinish(.noWords)
                 reportSilence()
                 return

@@ -2,6 +2,14 @@ import Foundation
 @preconcurrency import AVFoundation
 import os
 
+/// Playback runs on its own queue. Invalidate a queued cue as soon as the take ends.
+final class RecordingStartCue: Sendable {
+    private let cancelled = OSAllocatedUnfairLock(initialState: false)
+
+    var isCancelled: Bool { cancelled.withLock { $0 } }
+    func cancel() { cancelled.withLock { $0 = true } }
+}
+
 final class SoundPlaybackEngine: @unchecked Sendable {
     private enum Sound {
         case start
@@ -45,8 +53,9 @@ final class SoundPlaybackEngine: @unchecked Sendable {
         }
     }
 
-    func playStartSound() {
-        play(.start)
+    func playStartSound(for cue: RecordingStartCue? = nil,
+                        afterStart: (@MainActor @Sendable () -> Void)? = nil) {
+        play(.start, cue: cue, afterStart: afterStart)
     }
 
     func playStopSound() {
@@ -73,9 +82,10 @@ final class SoundPlaybackEngine: @unchecked Sendable {
         customStopSound = makePlayer(from: stopURL, volume: 0.4)
     }
 
-    private func play(_ sound: Sound) {
+    private func play(_ sound: Sound, cue: RecordingStartCue? = nil,
+                      afterStart: (@MainActor @Sendable () -> Void)? = nil) {
         queue.async { [weak self] in
-            guard let self else { return }
+            guard let self, cue?.isCancelled != true else { return }
 
             let player: AVAudioPlayer?
             switch sound {
@@ -99,6 +109,30 @@ final class SoundPlaybackEngine: @unchecked Sendable {
                 }
             }
             #endif
+            if sound == .start {
+                guard cue?.isCancelled != true else { return }
+                #if LOCAL_BUILD
+                self.logger.notice("Dev start sound playback requested")
+                #endif
+                let accepted = player?.play() == true
+                #if LOCAL_BUILD
+                self.logger.notice("Dev start sound playback accepted=\(accepted, privacy: .public)")
+                #endif
+                if cue?.isCancelled == true {
+                    if accepted {
+                        player?.stop()
+                        player?.currentTime = 0
+                    }
+                    return
+                }
+                if let afterStart {
+                    Task { @MainActor in
+                        guard cue?.isCancelled != true else { return }
+                        afterStart()
+                    }
+                }
+                return
+            }
             player?.play()
         }
     }

@@ -537,26 +537,26 @@ struct DevRecoveryTests {
         }
     }
 
-    @Test(arguments: ["menu", "shortcut", "toggle", "failedEngine"])
+    @Test(arguments: ["menu", "shortcut", "default", "failedEngine"])
     func unavailableTranslationDuringRecordingProtectsTheOriginal(_ path: String) async throws {
         let test = try Scenario()
         defer { test.finish() }
         let action = CustomPrompt.translation(to: try #require(DictationLanguage.named("pt-PT")))
         let service = test.service
-        if path == "toggle" { service.selectOutput(action, for: .idle) }
-        service.selectOutput(nil, for: .idle)
+        let saved = path == "default" ? action : nil
+        service.selectOutput(saved, for: .idle)
         service.applyPerDictationEnhancementDefault()
         if path == "failedEngine" {
             service.outcome = .success
             service.writingModel.engineState = .error("unreadable")
         }
         switch path {
-        case "toggle": service.isEnhancementEnabled.toggle()
+        case "default": break
         case "shortcut": service.chooseLivePrompt(action)
         default: service.selectOutput(action, for: .recording)
         }
         #expect(service.translationUnavailable)
-        #expect(service.output(for: .idle) == nil)
+        #expect(service.output(for: .idle) == saved)
         let selected = try #require(service.output(for: .recording))
         #expect(selected == action)
         #expect(EmberOutput(source: .english, prompt: selected, needsSetup: service.writingModel.needsSetup)
@@ -581,7 +581,37 @@ struct DevRecoveryTests {
         await stop()
         #expect(pasted.count == 1)
         #expect(recoveries.count == 1)
-        #expect(service.output(for: .idle) == nil)
+        #expect(service.output(for: .idle) == saved)
+    }
+
+    @Test(arguments: [false, true])
+    func optionAfterTranslationUsesRefinementDelivery(gemmaReady: Bool) async throws {
+        let test = try Scenario()
+        defer { test.finish() }
+        let model = try #require(TranscriptionModelRegistry.appModels.first)
+        let translation = CustomPrompt.translation(to: try #require(DictationLanguage.named("pt-PT")))
+        test.service.outcome = gemmaReady ? .success : .unavailable
+        test.service.selectOutput(translation, for: .idle)
+        test.service.selectOutput(nil, for: .idle)
+        test.service.applyPerDictationEnhancementDefault()
+        test.service.toggleRecordingRefinement()
+
+        var pasted: [String] = []
+        test.pipeline.deliver = { text, _ in
+            pasted.append(text.trimmingCharacters(in: .whitespaces))
+            return .commandPosted
+        }
+        test.pipeline.recoverTranslation = { _, _, _ in Issue.record("Option requested a translation") }
+        test.pipeline.reportDelivery = { _ in }
+        let item = Transcription(text: "", duration: 1)
+        item.dictationLanguageID = test.session.current.id
+        await test.pipeline.run(transcription: item, audioURL: test.directory.appendingPathComponent("synthetic.wav"),
+                                model: model, session: test.session, onStateChange: { _ in },
+                                shouldCancel: { false }, onCancel: {}, onDismiss: {})
+        #expect(item.recordedOutput == PredefinedPrompts.defaultPromptId.uuidString)
+        #expect(test.service.receivedPrompt?.id == (gemmaReady ? PredefinedPrompts.defaultPromptId : nil))
+        #expect(pasted == [gemmaReady ? "Testord" : item.text])
+        #expect(test.service.output(for: .idle) == nil)
     }
 
     @Test(arguments: ["Hello", "Hello Grace", "Say hello"])

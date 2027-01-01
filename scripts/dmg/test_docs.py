@@ -56,6 +56,10 @@ esac
         files = (self.work / "uploads").read_text().splitlines()
         self.assertNotIn("private.txt", files)
         self.assertLess(files.index("site.css"), files.index("guide.html"))
+        for name in ("iphone-ready.png", "iphone-listening.png", "iphone-copied.png", "iphone-privacy.html",
+                     "testflight.png", "about.html"):
+            self.assertLess(files.index(name), files.index("iphone.html"))
+        self.assertLess(files.index("iphone.html"), files.index("guide.html"))
         self.assertEqual(files[-1], "index.html")
         (self.work / "public" / "guide.html").write_text("older version")
         check = self.command("python3", "tools/check_docs.py", "--live")
@@ -66,6 +70,59 @@ esac
         upload = self.command("bash", "tools/deploy-docs.sh", "deploy", FAIL_FILE="site.js")
         self.assertNotEqual(upload.returncode, 0)
         self.assertFalse((self.work / "public" / "index.html").exists())
+
+    def test_iphone_requires_reviewed_invite_and_privacy_destinations(self):
+        page = self.work / "docs" / "iphone.html"
+        original = page.read_text()
+        for current, replacement, error in (
+            ('class="primary beta-invite"', 'class="primary"', "TestFlight"),
+            ('class="beta-invite"', 'class="link"', "TestFlight"),
+            ("testflight.apple.com/join/nj5nTEAn", "testflight.apple.com/join/unknown", "TestFlight"),
+            ('class="testflight-app"', 'class="beta-invite"', "TestFlight"),
+            ("apps.apple.com/app/testflight/id899247664", "testflight.apple.com/join/unknown", "TestFlight"),
+            ('href="about.html"', 'href="index.html"', "About"),
+            ("testflight.png?v=", "testflight.png?v=old", "TestFlight"),
+            ("apps.apple.com/app/testflight", "example.org/app/testflight", "TestFlight"),
+            ('href="iphone-privacy.html"', 'href="index.html"', "privacy"),
+            ("iphone-privacy.html#testflight", "iphone-privacy.html#history", "privacy"),
+            ("</main>", '<a href="https://testflight.apple.com/join/unknown">Join</a></main>', "TestFlight"),
+        ):
+            with self.subTest(destination=current):
+                page.write_text(original.replace(current, replacement))
+                check = self.command("python3", "tools/check_docs.py")
+                self.assertNotEqual(check.returncode, 0)
+                self.assertIn(error, check.stderr)
+
+    def test_footer_about_link_cannot_replace_main_navigation(self):
+        for name in ("index.html", "iphone.html"):
+            with self.subTest(page=name):
+                page = self.work / "docs" / name
+                header, rest = page.read_text().split("</header>", 1)
+                self.assertIn('href="about.html"', rest)
+                page.write_text(header.replace('href="about.html"', 'href="index.html"')
+                                + "</header>" + rest)
+                check = self.command("python3", "tools/check_docs.py")
+                self.assertNotEqual(check.returncode, 0)
+                self.assertIn(f"Missing About link in main navigation of {name}", check.stderr)
+
+    def test_no_email_waitlist_or_unapproved_join_link(self):
+        for name, link in (("iphone.html", "mailto:siloquy@jeunj.com?subject=TestFlight"),
+                           ("index.html", "https://testflight.apple.com/join/unknown")):
+            with self.subTest(page=name):
+                page = self.work / "docs" / name
+                original = page.read_text()
+                page.write_text(original.replace("</main>", f'<a href="{link}">Join</a></main>'))
+                check = self.command("python3", "tools/check_docs.py")
+                self.assertNotEqual(check.returncode, 0)
+                self.assertIn(name, check.stderr)
+                page.write_text(original)
+
+    def test_iphone_screenshots_require_fresh_links(self):
+        photo = self.work / "docs" / "iphone-listening.png"
+        photo.write_bytes(b"replacement")
+        check = self.command("python3", "tools/check_docs.py")
+        self.assertNotEqual(check.returncode, 0)
+        self.assertIn(photo.name, check.stderr)
 
     def test_live_check_requests_the_same_asset_urls_as_visitors(self):
         upload = self.command("bash", "tools/deploy-docs.sh", "deploy")

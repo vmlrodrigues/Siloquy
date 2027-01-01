@@ -34,7 +34,8 @@ class VoiceInkEngine: NSObject, ObservableObject {
     var recordedFile: URL? = nil
     #if SILOQUY_REDESIGN
     private let recordingCleanup: TranscriptionAutoCleanupService
-    private var pendingOutputToggle: UUID?
+    private var pendingOutputToggle: (startID: UUID, taps: Int)?
+    private var startingInput: RecordingInput?
     #else
     let recordingsDirectory: URL
     #endif
@@ -132,9 +133,9 @@ class VoiceInkEngine: NSObject, ObservableObject {
         guard activeRecordingStartID == startID else { return }
         switch recordingState {
         case .starting:
-            pendingOutputToggle = pendingOutputToggle == startID ? nil : startID
+            pendingOutputToggle = (startID, (pendingOutputToggle?.taps ?? 0) + 1)
         case .recording:
-            enhancementService?.isEnhancementEnabled.toggle()
+            enhancementService?.toggleRecordingRefinement()
         default:
             break
         }
@@ -146,7 +147,7 @@ class VoiceInkEngine: NSObject, ObservableObject {
 
         if recordingState == .starting {
             logger.notice("toggleRecord: cancelling in-flight recording start")
-            await cancelRecording()
+            await cancelRecording(.stopDuringStartup)
             return
         }
 
@@ -172,6 +173,7 @@ class VoiceInkEngine: NSObject, ObservableObject {
                     )
                     #if SILOQUY_REDESIGN
                     if recordingCleanup.shouldDiscardRecording(at: recordedFile) {
+                        recordingCleanup.invalidateLastDictation(in: modelContext)
                         // The pipeline can count the session without saving
                         // the pending record or the eventual text to History.
                         await runPipeline(on: transcription, audioURL: recordedFile, discardAudio: true)
@@ -229,7 +231,7 @@ class VoiceInkEngine: NSObject, ObservableObject {
             let startID = check ?? UUID()
             recorder.beginDictation()
             activeRecordingStartID = startID
-            if pendingOutputToggle != startID { pendingOutputToggle = nil }
+            if pendingOutputToggle?.startID != startID { pendingOutputToggle = nil }
             recordingState = .starting
             #endif
             requestRecordPermission { [self] granted in
@@ -251,20 +253,25 @@ class VoiceInkEngine: NSObject, ObservableObject {
                             #endif
                             self.recordedFile = permanentURL
 
-                            let pendingChunks = OSAllocatedUnfairLock(initialState: [Data]())
-                            self.recorder.onAudioChunk = { data in
-                                pendingChunks.withLock { $0.append(data) }
-                            }
-
                             #if SILOQUY_REDESIGN
+                            let input = RecordingInput { [weak self] input in
+                                Task { @MainActor [weak self] in
+                                    guard let self, self.activeRecordingStartID == startID,
+                                          self.recordingState == .starting else { return }
+                                    self.recorderReadout.watchStartup(of: input)
+                                }
+                            }
+                            self.startingInput = input
                             self.enhancementService?.applyPerDictationEnhancementDefault()
                             #else
+                            let input = RecordingInput()
                             self.recordingState = .starting
                             #endif
                             self.logger.notice("toggleRecord: state=starting, starting audio hardware")
-                            self.recorder.scheduleSystemMute()
-
-                            try await self.recorder.startRecording(toOutputFile: permanentURL)
+                            try await self.recorder.startRecording(toOutputFile: permanentURL, input: input)
+                            try await input.waitUntilReady {
+                                self.activeRecordingStartID == startID && !self.shouldCancelRecording
+                            }
 
                             guard self.activeRecordingStartID == startID,
                                   self.recorderUIManager?.isMiniRecorderVisible ?? false,
@@ -291,12 +298,14 @@ class VoiceInkEngine: NSObject, ObservableObject {
                             }
 
                             #if SILOQUY_REDESIGN
-                            if self.pendingOutputToggle == startID {
+                            self.startingInput = nil
+                            if let pending = self.pendingOutputToggle, pending.startID == startID {
                                 self.pendingOutputToggle = nil
-                                self.enhancementService?.isEnhancementEnabled.toggle()
+                                self.enhancementService?.toggleRecordingRefinement(taps: pending.taps)
                             }
                             #endif
                             self.recordingState = .recording
+                            self.recorder.signalReady()
                             self.logger.notice("toggleRecord: recording started successfully, state=recording")
 
                             #if !SILOQUY_REDESIGN
@@ -322,18 +331,7 @@ class VoiceInkEngine: NSObject, ObservableObject {
                                 #if SILOQUY_REDESIGN
                                 guard self.activeRecordingStartID == startID else { return }
                                 #endif
-                                if let realCallback {
-                                    self.recorder.onAudioChunk = realCallback
-                                    let buffered = pendingChunks.withLock { chunks -> [Data] in
-                                        let result = chunks
-                                        chunks.removeAll()
-                                        return result
-                                    }
-                                    for chunk in buffered { realCallback(chunk) }
-                                } else {
-                                    self.recorder.onAudioChunk = nil
-                                    pendingChunks.withLock { $0.removeAll() }
-                                }
+                                input.connect(to: realCallback)
                             }
 
                             Task { @MainActor [weak self] in
@@ -355,12 +353,17 @@ class VoiceInkEngine: NSObject, ObservableObject {
                             }
 
                         } catch {
-                            self.logger.error("❌ Failed to start recording: \(error.localizedDescription, privacy: .public)")
                             #if SILOQUY_REDESIGN
                             guard self.activeRecordingStartID == startID else { return }
+                            if case RecordingInput.Failure.timedOut = error {
+                                self.logger.warning("Microphone startup timed out waiting for audio")
+                                await self.recorderUIManager?.cancelRecording(.noInput)
+                                return
+                            }
+                            self.logger.error("❌ Failed to start recording: \(error.localizedDescription, privacy: .public)")
                             // Preparing the transcription session can fail
                             // after audio capture has already started.
-                            await self.recorderUIManager?.cancelRecording()
+                            await self.recorderUIManager?.cancelRecording(.inputFailure)
                             NotificationManager.shared.showNotification(context: .recordingResult, title: "Recording failed to start", type: .error)
                             #else
                             self.recordingState = .idle
@@ -393,12 +396,13 @@ class VoiceInkEngine: NSObject, ObservableObject {
             needsDiscard = false
             recordingCleanup.discardRecording(at: audioURL)
         }
-        // All outcomes, including early cancellation and a missing model, must
-        // reach the retention service once the recorder has finished with them.
+        var discarded = false
         defer {
             discardWorkingCopy()
-            NotificationCenter.default.post(name: .transcriptionCompleted, object: transcription)
-            if !discardAudio { recordingCleanup.finishedRecording(at: audioURL) }
+            if !discarded {
+                NotificationCenter.default.post(name: .transcriptionCompleted, object: transcription)
+                if !discardAudio { recordingCleanup.finishedRecording(at: audioURL) }
+            }
         }
         #endif
         guard let model = transcriptionModelManager.currentTranscriptionModel else {
@@ -427,6 +431,14 @@ class VoiceInkEngine: NSObject, ObservableObject {
                 #if SILOQUY_REDESIGN
                 guard let self, self.activePipelineTranscriptionID == transcriptionID else { return }
                 self.recorder.feedback.finish(result)
+                #endif
+            },
+            onDiscard: {
+                #if SILOQUY_REDESIGN
+                discarded = true
+                if !discardAudio {
+                    recordingCleanup.discardAttempt(transcription, id: transcriptionID, at: audioURL)
+                }
                 #endif
             },
             onStateChange: { [weak self] state in
@@ -486,12 +498,22 @@ class VoiceInkEngine: NSObject, ObservableObject {
         case .starting, .recording:
             requestRecordingCancellation()
             #if SILOQUY_REDESIGN
+            if reason != .interruptedShortcut {
+                recordingCleanup.invalidateLastDictation(in: modelContext)
+            }
+            let input = startingInput
+            startingInput = nil
             activeRecordingStartID = nil
             pendingOutputToggle = nil
             recordingState = .busy
             let file = recordedFile
             await recorder.stopRecording()
-            await finishStoppedCancellation(file: file, reason: reason)
+            let stalled = reason == .noInput || reason == .stopDuringStartup
+            let captured = stalled && input?.hasBufferedSignal == true
+            let saved = await finishStoppedCancellation(file: file, recover: captured || reason == .inputFailure)
+            if reason == .noInput || captured {
+                recorderUIManager?.reportInputTimeout(recoverable: saved)
+            }
             #else
             await finishActiveRecorderCancellation()
             #endif
@@ -502,6 +524,7 @@ class VoiceInkEngine: NSObject, ObservableObject {
             // Before recognition starts, toggleRecord is still awaiting the
             // microphone. Only that caller can finish the stop and return to idle.
             if activePipelineTranscriptionID == nil {
+                recordingCleanup.invalidateLastDictation(in: modelContext)
                 recordingState = .busy
                 return
             }
@@ -522,6 +545,9 @@ class VoiceInkEngine: NSObject, ObservableObject {
 
     func resetRecordingSession() async {
         cancelCurrentSession()
+        #if SILOQUY_REDESIGN
+        startingInput = nil
+        #endif
         activeRecordingStartID = nil
         activePipelineTranscriptionID = nil
         canceledPipelineTranscriptionIDs.removeAll()
@@ -548,13 +574,15 @@ class VoiceInkEngine: NSObject, ObservableObject {
     }
 
     #if SILOQUY_REDESIGN
-    private func finishStoppedCancellation(file: URL?, reason: RecordingCancellation = .standard) async {
+    @discardableResult
+    private func finishStoppedCancellation(file: URL?, recover: Bool = false) async -> Bool {
+        var saved = false
         if let file {
-            if reason == .interruptedShortcut || recordingCleanup.shouldDiscardRecording(at: file) {
-                recordingCleanup.discardRecording(at: file)
-            } else {
-                await saveCanceledRecording(at: file)
+            if recover { saved = await saveInterruptedRecording(at: file) }
+            if recover && !recordingCleanup.shouldDiscardRecording(at: file) {
                 recordingCleanup.finishedRecording(at: file)
+            } else {
+                recordingCleanup.discardRecording(at: file)
             }
         }
         recordedFile = nil
@@ -562,12 +590,13 @@ class VoiceInkEngine: NSObject, ObservableObject {
         await cleanupResources()
         shouldCancelRecording = false
         recordingState = .idle
+        return saved
     }
     #else
     private func finishActiveRecorderCancellation() async {
         activeRecordingStartID = nil
         await recorder.stopRecording()
-        if let recordedFile { await saveCanceledRecording(at: recordedFile) }
+        if let recordedFile { await saveInterruptedRecording(at: recordedFile) }
         recordedFile = nil
         partialTranscript = ""
         recordingState = .idle
@@ -575,24 +604,35 @@ class VoiceInkEngine: NSObject, ObservableObject {
     }
     #endif
 
-    private func saveCanceledRecording(at recordedFile: URL) async {
-        guard FileManager.default.fileExists(atPath: recordedFile.path) else { return }
+    @discardableResult
+    private func saveInterruptedRecording(at recordedFile: URL) async -> Bool {
+        guard FileManager.default.fileExists(atPath: recordedFile.path) else { return false }
 
         let duration = await AudioFileMetadata.duration(for: recordedFile)
+        #if SILOQUY_REDESIGN
+        guard !recordingCleanup.shouldDiscardRecording(at: recordedFile) else { return false }
+        let transcription = makeRecordingTranscription(
+            for: recordedFile, text: "Transcription Failed: Recording interrupted.",
+            duration: duration, transcriptionStatus: .failed
+        )
+        #else
         let transcription = makeRecordingTranscription(
             for: recordedFile,
             text: Transcription.canceledTranscriptionText,
             duration: duration,
             transcriptionStatus: .canceled
         )
+        #endif
 
         modelContext.insert(transcription)
 
         do {
             try modelContext.save()
             NotificationCenter.default.post(name: .transcriptionCreated, object: transcription)
+            return true
         } catch {
-            logger.error("Failed to save canceled recording: \(error.localizedDescription, privacy: .public)")
+            logger.error("Failed to save interrupted recording")
+            return false
         }
     }
 

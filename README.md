@@ -19,7 +19,8 @@ Siloquy is a free, open-source dictation app for Apple silicon Macs. Choose a la
 ## Using Siloquy 1.0
 
 - **Dictate.** With automatic paste on, click in a text field. Tap **Right Command ⌘**, speak and tap again to paste. You can also hold it while speaking and release to finish.
-- **Change the wording.** With Gemma ready, tap **Option ⌥** during a recording to switch between Original and your writing tool. Press **⌘1** to refine just this dictation.
+- **[Using AirPods?](https://siloquy.jeunj.com/guide.html#bluetooth-mic)** If you see **Starting mic**, wait for the timer before speaking. Other Bluetooth microphones can take a moment to wake up too.
+- **Change the wording.** With Gemma ready, tap **Option ⌥** during a recording to switch between Original and Refine wording in the language you’re speaking. Press **⌘1** to refine directly or **⌘2–⌘0** to translate into an enabled language.
 - **Paste again.** Click in another field and press **⇧⌘R**. Siloquy uses the latest result, including any refinement or translation.
 - **Cancel.** Press **Escape** twice. To change a key, open **Settings → Keyboard shortcuts**.
 
@@ -29,7 +30,7 @@ For help, email [siloquy@jeunj.com](mailto:siloquy@jeunj.com) or [open an issue]
 
 ## Why I built it
 
-I used [VoiceInk](https://github.com/Beingpax/VoiceInk) every day. I wanted to tidy up a dictated sentence on the Mac itself, even when I was offline. Siloquy runs Gemma 4 E4B inside the app with [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM). You can leave that download out if you just want dictation.
+I wanted to use dictation at work without sending what I’d said to an online model. That included tidying up the wording afterwards. Siloquy runs Gemma 4 E4B inside the app with [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM). You can leave that download out if you just want dictation.
 
 Thanks to [Prakash Joshi Pax](https://github.com/Beingpax) for making VoiceInk open source and giving Siloquy its start.
 
@@ -60,7 +61,7 @@ make local   # Builds .dist/Siloquy Dev.app
 make run     # Opens the signed Dev app
 ```
 
-The Dev build uses an Apple Development signature and a separate bundle identifier, settings and history. Tap **Right Option** to start and stop, or hold it to talk. **Left Option** switches between Original and your current writing tool during a recording. Both builds use **⇧⌘R** to paste the last result. Run one at a time when testing global shortcuts. Press Escape twice to cancel. Customise shortcuts in **Settings → Keyboard shortcuts**.
+The Dev build uses an Apple Development signature and a separate bundle identifier, settings and history. Tap **Right Option** to start and stop, or hold it to talk. **Left Option** switches between Original and Refine wording during a recording. Both builds use **⇧⌘R** to paste the last result. Run one at a time when testing global shortcuts. Press Escape twice to cancel. Customise shortcuts in **Settings → Keyboard shortcuts**.
 
 First launch walks through **Welcome → Permissions → Language → Try it**. Use **Settings → Permissions → Set up dictation** to run the guide again. The test recording uses the Mac’s default microphone and stays out of History. Normal dictation uses your saved microphone preference. The distribution build defaults to **Right Command** for dictation and **either Option key** to switch output. Custom bindings take priority.
 
@@ -91,7 +92,7 @@ Wait for Gemma in **Give it a go** to compare **Original** and **Refined**, or s
 All disk images use the same Paper Wave artwork and Finder layout. Packaging
 requires `uv` and an existing Python 3.11 or newer. `make check-dmg` prepares
 the locked dependencies in `.build/dmg-cache`. Run `make test-dmg` to check
-the packaging rules.
+the packaging rules and the Mac update notes.
 
 For an already signed distribution app, choose the appropriate command below.
 
@@ -143,6 +144,11 @@ reviewed source and tag, then creates the GitHub release with that DMG.
 Only after both public download URLs serve the expected installer size
 does it commit and push the Sparkle feed.
 
+The update window includes up to three releases from [CHANGES.md](CHANGES.md).
+When Sparkle recognises the installed version, it hides that release and
+everything older. The full Mac changelog is linked below the notes.
+GitHub release notes still cover just the version being published.
+
 If the installer check fails after GitHub creates the release, the old feed
 stays live. Keep the local feed and DMG. Check the published asset, then
 retry the read-only check with
@@ -189,4 +195,6 @@ stylesheet, script and icon for offline help.
 
 ## License
 
-GNU General Public License v3.0 — see [LICENSE](LICENSE). As a GPL v3 fork, this project must remain open source under the same license.
+The Mac app is a fork of VoiceInk and remains under the [GNU General Public License v3](LICENSE).
+
+[Siloquy for iPhone](https://github.com/vmlrodrigues/Siloquy/blob/ios-v1.0.0-build.11/ios/README.md) was developed independently. Its original source is available under GPLv3. The copyright holder separately authorises official iPhone betas through TestFlight. See the [iPhone licence notice](https://github.com/vmlrodrigues/Siloquy/blob/ios-v1.0.0-build.11/ios/LICENCE.txt) for the scope of both permissions and third-party licences.

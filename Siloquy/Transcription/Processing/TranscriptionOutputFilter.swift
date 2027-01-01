@@ -46,6 +46,16 @@ enum PunctuationCleanupMode: String, Codable, CaseIterable, Identifiable {
 }
 
 struct TranscriptionOutputFilter {
+    /// Only consulted when cleanup left no text. A recogniser annotation is
+    /// different from a sentence that happened to be wrapped in parentheses.
+    static func hasPotentialSpeech(_ original: String) -> Bool {
+        let remaining = original.replacingOccurrences(
+            of: #"(?i)[\[({]\s*(?:blank[_ ]audio|no[_ ]speech|silence|music|noise|background noise|inaudible|applause|laughter)\s*[\])}]"#,
+            with: "", options: .regularExpression
+        )
+        return remaining.rangeOfCharacter(from: .alphanumerics) != nil
+    }
+
     private static let lowercaseTranscriptionKey = "LowercaseTranscription"
     private static let apostropheLikeCharacters = CharacterSet(charactersIn: "'’‘ʼ＇")
     

@@ -177,6 +177,9 @@ class AudioTranscriptionService: ObservableObject {
         text = WordReplacementService.shared.applyReplacements(to: text, using: modelContext)
         let raw = TranscriptionOutputFilter.applyUserCleanupPreferences(text)
         guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            if TranscriptionOutputFilter.hasPotentialSpeech(result.text) {
+                throw EnhancementError.customError("No words were left after filtering. Check the recording in History.")
+            }
             throw EnhancementError.customError("No speech detected.")
         }
         let duration = CMTimeGetSeconds(try await AVURLAsset(url: url).load(.duration))

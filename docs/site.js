@@ -10,6 +10,14 @@ if (document.querySelector('.hero')) {
   window.addEventListener('hashchange', guideLink);
 }
 
+// The Mac app bundles only the Mac pages. Other links go to the website.
+// Keep relative links when previewing the complete site from a local folder.
+if (location.protocol === 'file:' && location.pathname.includes('.app/Contents/Resources/')) {
+  for (const link of document.querySelectorAll('a[href="iphone.html"], a[href="iphone-privacy.html"], a[href="about.html"]')) {
+    link.href = new URL(link.getAttribute('href'), 'https://siloquy.jeunj.com/');
+  }
+}
+
 // The same two Bézier curves as SetupKeyArt in Siloquy.
 const strands = document.querySelector('#strands');
 if (strands) {
@@ -68,6 +76,8 @@ if (guide) {
       if (link === current) link.setAttribute('aria-current', 'location');
       else link.removeAttribute('aria-current');
     }
+    // Only the Mac guide alternates between two chapters on one page.
+    if (!guide.querySelector('.for-use')) return;
     const page = current?.hash === '#help' ? '#help' : current?.closest('.for-setup') ? '#setup' : '#use';
     for (const link of mast.querySelectorAll('nav a')) {
       if (link.pathname === location.pathname && link.hash === page) link.setAttribute('aria-current', 'location');

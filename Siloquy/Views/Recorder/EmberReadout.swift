@@ -6,8 +6,15 @@ import SwiftUI
 @MainActor
 final class RecorderReadout: ObservableObject {
     @Published var transcript = ""
+    @Published private(set) var waitingForMic = false
     private(set) var startedAt: ContinuousClock.Instant?
     private var stoppedAt: ContinuousClock.Instant?
+
+    /// Show the cue as soon as the selected input is known. The engine
+    /// switches to the timer and plays the sound together on readiness.
+    func watchStartup(of input: RecordingInput) {
+        waitingForMic = input.isBluetooth
+    }
 
     func transition(to state: RecordingState, now: ContinuousClock.Instant = .now) {
         switch state {
@@ -15,6 +22,7 @@ final class RecorderReadout: ObservableObject {
             clear()
             startedAt = now
         case .transcribing, .enhancing:
+            if waitingForMic { waitingForMic = false }
             // The recogniser can revise the last words when it closes the stream.
             // Keep the duration, but never present the last partial as final.
             if !transcript.isEmpty { transcript = "" }
@@ -25,6 +33,7 @@ final class RecorderReadout: ObservableObject {
     }
 
     func clear() {
+        if waitingForMic { waitingForMic = false }
         if !transcript.isEmpty { transcript = "" }
         startedAt = nil
         stoppedAt = nil
@@ -121,9 +130,9 @@ struct EmberOutput {
         return warning.map { "\(name). \($0)" } ?? name
     }
 
-    func status(for state: RecordingState) -> String? {
+    func status(for state: RecordingState, waitingForMic: Bool = false) -> String? {
         switch state {
-        case .starting: return "Starting"
+        case .starting: return waitingForMic ? "Starting mic" : "Starting"
         case .transcribing: return "Transcribing"
         case .enhancing: return prompt?.isTranslation == true ? "Translating" : "Refining"
         case .idle, .busy, .recording: return nil

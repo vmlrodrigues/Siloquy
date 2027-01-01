@@ -3,16 +3,19 @@
 
 Usage: update_appcast.py VERSION ED_SIGNATURE LENGTH
 
-Called automatically by `make publish`. Release notes are embedded *inline* as
-HTML, rendered from the matching `### <version>` section of CHANGES.md, so
-Sparkle's updater shows clean formatted notes — NOT a rendered GitHub web page
-(which is what a `sparkle:releaseNotesLink` to a GitHub URL produces).
+Called by `make publish`. Embed recent Mac releases from CHANGES.md as
+inline HTML. Sparkle marks the installed build so the update window can
+hide changes the user already has.
 """
 import sys
 import os
 import re
 import html
 from datetime import datetime, timezone
+
+
+MAX_RELEASES = 3
+CHANGELOG_URL = "https://github.com/vmlrodrigues/Siloquy/blob/main/CHANGES.md"
 
 
 def _inline(text):
@@ -27,35 +30,35 @@ def _inline(text):
     return out
 
 
-def _extract_from(version, changes_path):
-    """Return CHANGES.md lines from the `### <version>` heading to the end of the file —
-    that version plus every older one below it — so the update dialog can show cumulative
-    notes for a user several releases behind (#7). Returns None if the version isn't found.
-    """
+def _recent_releases(version, changes_path):
+    """Read up to MAX_RELEASES entries, starting at the exact version requested."""
+    releases = []
     try:
-        with open(changes_path) as f:
-            lines = f.read().splitlines()
+        with open(changes_path, encoding="utf-8") as changes:
+            for line in changes:
+                match = re.match(r"^###\s+(\S+)", line)
+                if match:
+                    number = match.group(1)
+                    if not releases and number != version:
+                        continue
+                    if len(releases) == MAX_RELEASES:
+                        break
+                    body = []
+                    releases.append((number, line[4:].strip(), body))
+                elif releases:
+                    body.append(line)
     except OSError:
-        return None
-    for i, line in enumerate(lines):
-        if line.startswith("### "):
-            tokens = line[4:].split()
-            if tokens and tokens[0] == version:
-                return lines[i:]
-    return None
+        return []
+    return releases
 
 
-def render_notes_html(version, changes_path):
-    """Build the inline release-notes HTML embedded in the appcast <description>.
-
-    Renders the given version's CHANGES.md section AND every older one below it
-    (cumulative), so a user several releases behind sees everything new since the
-    version they had — not just the newest release (#7). `### <version>` -> <h2>,
-    `#### X` -> <h3>, `- y` (with wrapped continuations) -> <li>, `` `code` `` ->
-    <code>, **bold** -> <strong>.
-    """
-    lines = _extract_from(version, changes_path)
-    parts, in_list, bullet = [], False, None
+def _render_release(number, heading, lines):
+    """Keep each release in a separate sibling so Sparkle can hide older ones."""
+    parts = [
+        f'    <section data-sparkle-version="{html.escape(number)}">',
+        f"    <h2>{_inline(heading)}</h2>",
+    ]
+    in_list, bullet = False, None
 
     def flush():
         nonlocal bullet
@@ -69,13 +72,9 @@ def render_notes_html(version, changes_path):
             parts.append("    </ul>")
             in_list = False
 
-    for line in (lines or []):
+    for line in lines:
         s = line.strip()
-        if s.startswith("### "):
-            flush()
-            close_list()
-            parts.append(f"    <h2>{_inline(s[4:].strip())}</h2>")
-        elif s.startswith("#### "):
+        if s.startswith("#### "):
             flush()
             close_list()
             parts.append(f"    <h3>{_inline(s[5:].strip())}</h3>")
@@ -87,23 +86,29 @@ def render_notes_html(version, changes_path):
             bullet = s[2:]
         elif s.startswith("---"):
             flush()
-            close_list()  # version separator; the next <h2> marks the boundary
+            close_list()
         elif s == "":
             flush()
         elif bullet is not None:
             bullet += " " + s  # continuation of the current bullet
     flush()
     close_list()
+    parts.append("    </section>")
+    return "\n".join(parts)
 
-    body_html = "\n".join(parts) if parts else "    <p>See the changelog for details.</p>"
 
+def render_notes_html(version, changes_path):
+    """The full history link remains visible even if the local notes are missing."""
+    body_html = "\n".join(_render_release(*entry) for entry in _recent_releases(version, changes_path))
     return (
         "\n"
         "    <style>\n"
         "      body { background:#fff; color:#1d1d1f; margin:0; padding:14px 16px;\n"
         "             font:13px/1.5 -apple-system, system-ui, sans-serif; }\n"
         "      h2 { font-size:1.6em; font-weight:700; color:#0a84ff; margin:1.4em 0 .4em; }\n"
-        "      h2:first-of-type { margin-top:.1em; }\n"
+        "      section:first-of-type h2 { margin-top:.1em; }\n"
+        "      .sparkle-installed-version, .sparkle-installed-version ~ section { display:none; }\n"
+        "      a:link, a:visited { color:#0066cc; }\n"
         "      h3 { font-size:.8em; font-weight:700; text-transform:uppercase;\n"
         "           letter-spacing:.05em; color:#86868b; margin:1.1em 0 .35em; }\n"
         "      ul { margin:.2em 0 .9em; padding-left:1.25em; }\n"
@@ -113,6 +118,7 @@ def render_notes_html(version, changes_path):
         "      strong { font-weight:700; }\n"
         "    </style>\n"
         f"{body_html}\n"
+        f'    <footer><a href="{CHANGELOG_URL}">View full Mac changelog</a></footer>\n'
     )
 
 
@@ -140,6 +146,7 @@ def main():
         f"            <sparkle:version>{version}</sparkle:version>\n"
         f"            <sparkle:shortVersionString>{version}</sparkle:shortVersionString>\n"
         f"            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>\n"
+        f"            <sparkle:fullReleaseNotesLink>{CHANGELOG_URL}</sparkle:fullReleaseNotesLink>\n"
         f"            <description><![CDATA[{notes_html}            ]]></description>\n"
         f"            <enclosure\n"
         f'                url="{download_url}"\n'

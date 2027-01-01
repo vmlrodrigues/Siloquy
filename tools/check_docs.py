@@ -11,14 +11,19 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 SITE = "https://siloquy.jeunj.com/"
 INSTALLER = "https://github.com/vmlrodrigues/Siloquy/releases/latest/download/Siloquy.dmg"
+TESTFLIGHT = "https://apps.apple.com/app/testflight/id899247664"
+INVITE = "https://testflight.apple.com/join/nj5nTEAn"
+MAC_PAGES = ("dictate-to-ai.html", "guide.html", "index.html")
+PREVIEWS = ("iphone-ready.png", "iphone-listening.png", "iphone-copied.png")
 # Explicit allowlist, in upload order. Never publish scratch files from docs/.
-FILES = ("siloquy.svg", "site.css", "site.js", "dictate-to-ai.html",
+FILES = ("siloquy.svg", "site.css", "site.js", *PREVIEWS, "testflight.png",
+         "about.html", "iphone-privacy.html", "iphone.html", "dictate-to-ai.html",
          "guide.html", "enhancement-pipeline.md", "index.html")
 
 
 def public_path(root, name):
     # A CDN can cache even a 404 for hours. Verify the exact URL browsers use.
-    if name.endswith((".css", ".js", ".svg")):
+    if name.endswith((".css", ".js", ".svg", ".png")):
         digest = hashlib.sha256((root / "docs" / name).read_bytes()).hexdigest()
         return f"{name}?v={digest[:10]}"
     return name
@@ -29,14 +34,26 @@ class Page(HTMLParser):
         super().__init__()
         self.ids = set()
         self.links = []
+        self.in_main_nav = False
+        self.main_nav_links = []
         self.download_buttons = []
+        self.invitations = []
+        self.testflight_apps = []
 
     def handle_starttag(self, tag, attrs):
+        if tag == "nav":
+            self.in_main_nav = dict(attrs).get("aria-label") == "Main"
         if tag == "a":
             attributes = dict(attrs)
+            if self.in_main_nav:
+                self.main_nav_links.append(attributes.get("href"))
             classes = (attributes.get("class") or "").split()
             if "primary" in classes or "download" in classes:
                 self.download_buttons.append(attributes.get("href"))
+            if "beta-invite" in classes:
+                self.invitations.append(attributes.get("href"))
+            if "testflight-app" in classes:
+                self.testflight_apps.append(attributes.get("href"))
         for key, value in attrs:
             if key == "id":
                 if not value or value in self.ids:
@@ -46,6 +63,10 @@ class Page(HTMLParser):
                 self.links.append(value)
             if key in ("aria-controls", "aria-labelledby"):
                 self.links.extend("#" + target for target in value.split())
+
+    def handle_endtag(self, tag):
+        if tag == "nav":
+            self.in_main_nav = False
 
 
 def check_links(root):
@@ -58,8 +79,24 @@ def check_links(root):
         if name.endswith(".html"):
             page.feed(path.read_text(encoding="utf-8"))
             page.close()
-            if page.download_buttons != [INSTALLER]:
+            if name in MAC_PAGES and page.download_buttons != [INSTALLER]:
                 raise ValueError(f"Missing or incorrect main Download for Mac button in {name}")
+            if name == "iphone.html":
+                if (page.download_buttons != [INVITE] or page.invitations != [INVITE, INVITE]
+                        or page.testflight_apps != [TESTFLIGHT]
+                        or public_path(root, "testflight.png") not in page.links):
+                    raise ValueError("Check the iPhone beta and TestFlight invitation links")
+                if not {"iphone-privacy.html", "iphone-privacy.html#testflight"}.issubset(page.links):
+                    raise ValueError("Missing iPhone privacy policy link")
+                for preview in PREVIEWS:
+                    if public_path(root, preview) not in page.links:
+                        raise ValueError(f"Missing or stale iPhone preview: {preview}")
+            if name == "index.html" and "iphone.html" not in page.links:
+                raise ValueError("Missing iPhone page link on the homepage")
+            if name in ("index.html", "iphone.html") and "about.html" not in page.main_nav_links:
+                raise ValueError(f"Missing About link in main navigation of {name}")
+            if name != "about.html" and "about.html" not in page.links:
+                raise ValueError(f"Missing About link in {name}")
         elif name.endswith(".md"):
             page.links = re.findall(r"\]\(([^)]+)\)", path.read_text(encoding="utf-8"))
 
@@ -73,6 +110,8 @@ def check_links(root):
             url = urlsplit(link)
             if url.path.lower().endswith(".dmg") and link != INSTALLER:
                 raise ValueError(f"Unexpected installer link in {name}: {link!r}")
+            if url.hostname == "testflight.apple.com" and link != INVITE:
+                raise ValueError(f"Unreviewed TestFlight invitation in {name}")
             if url.scheme == "https" and url.netloc and url.netloc != urlsplit(SITE).netloc:
                 continue
             if link == "mailto:siloquy@jeunj.com":

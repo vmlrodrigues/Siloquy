@@ -1,6 +1,17 @@
 import SwiftUI
 
 #if SILOQUY_REDESIGN
+struct WritingToolsGuideButton: View {
+    var openGuide: (SiloquyGuide) -> Void = { $0.open() }
+
+    var body: some View {
+        Button("How to refine or translate a dictation") { openGuide(.writingTools) }
+            .buttonStyle(.link)
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityHint("Opens the writing tools guide in your browser.")
+    }
+}
+
 struct EnhancementSettingsView: View {
     @EnvironmentObject private var writing: AIEnhancementService
     @EnvironmentObject private var ai: AIService
@@ -11,13 +22,11 @@ struct EnhancementSettingsView: View {
         Form {
             Section {
                 DevGemmaStatus(gemma: ai.gemmaService)
+                WritingToolsGuideButton()
             } header: {
                 Text("Offline writing")
             } footer: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Gemma refines and translates your words on this Mac. You can dictate without it.")
-                    Link("How to refine or translate a dictation", destination: SiloquyGuide.writingTools.url)
-                }
+                Text("Gemma refines and translates your words on this Mac. You can dictate without it.")
             }
 
             if languages.current == .english {

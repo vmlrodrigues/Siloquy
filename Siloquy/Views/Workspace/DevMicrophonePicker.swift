@@ -1,6 +1,27 @@
 #if SILOQUY_REDESIGN
 import SwiftUI
 
+/// Keep help beside the setting even when the headset is disconnected.
+struct MicrophoneSetting<Control: View>: View {
+    var openGuide: (SiloquyGuide) -> Void = { $0.open() }
+    @ViewBuilder let control: () -> Control
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text("Microphone").accessibilityHidden(true)
+            Button("AirPods help ↗") { openGuide(.bluetoothMic) }
+                .buttonStyle(.link)
+                .controlSize(.small)
+                .fixedSize()
+                .help("When to start speaking with AirPods or another Bluetooth microphone")
+                .accessibilityLabel("AirPods help")
+                .accessibilityHint("Opens the Bluetooth microphone guide in your browser.")
+            Spacer(minLength: 4)
+            control().labelsHidden()
+        }
+    }
+}
+
 /// Check the routing preference, even when the selected mic and the current
 /// system input happen to be the same physical device.
 struct DevMicrophonePicker: View {
@@ -23,7 +44,18 @@ struct DevMicrophonePicker: View {
         inMenu && name.count > 30 ? String(name.prefix(29)) + "…" : name
     }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if inMenu {
+            picker
+        } else {
+            MicrophoneSetting { picker }
+            if let reason = audio.microphoneUnavailableReason {
+                Text(reason).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var picker: some View {
         Picker("Microphone", selection: choice) {
             let current = audio.microphoneChoice == .followSystem
                 ? audio.microphoneSummary : audio.getSystemDefaultDeviceName() ?? "Unavailable"
@@ -48,9 +80,6 @@ struct DevMicrophonePicker: View {
         .help(engine.recordingState == .idle
               ? "Follow macOS uses the system input at the start of each dictation."
               : "Finish this dictation before changing microphones.")
-        if !inMenu, let reason = audio.microphoneUnavailableReason {
-            Text(reason).foregroundStyle(.secondary)
-        }
     }
 }
 

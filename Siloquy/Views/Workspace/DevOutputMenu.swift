@@ -76,7 +76,6 @@ struct DevOutputMenu: View {
                 .buttonStyle(.link)
                 .fixedSize(horizontal: false, vertical: true)
             DevOutputHint(gemma: ai.gemmaService, language: languages.current, output: selected,
-                          alternate: state == .idle ? service.activePrompt : service.livePrompt,
                           state: state)
         }
     }
@@ -105,7 +104,6 @@ private struct DevOutputHint: View {
     @ObservedObject private var shortcuts = DevShortcutHints.shared
     let language: DictationLanguage
     let output: CustomPrompt?
-    let alternate: CustomPrompt?
     let state: RecordingState
 
     var body: some View {
@@ -130,7 +128,7 @@ private struct DevOutputHint: View {
         let toggle = shortcuts.availableLabel(for: .toggleEnhancement)
         if state == .recording {
             guard let toggle else { return "Changes apply only to this dictation." }
-            let other = output == nil ? alternate?.devActionTitle ?? "Refine wording" : "Original"
+            let other = output == nil ? "Refine wording" : "Original"
             return "Tap \(toggle) for “\(other)” just this time."
         }
         if let target = output?.targetLanguage, let destination = DictationLanguage.named(target) {
@@ -140,9 +138,6 @@ private struct DevOutputHint: View {
             return "Removes repetition and improves grammar while keeping your meaning."
         }
         guard state == .idle, let toggle else { return "Keeps your wording without AI edits." }
-        if let alternate, alternate.id != PredefinedPrompts.defaultPromptId {
-            return "No AI edits. Tap \(toggle) while speaking for “\(alternate.devActionTitle)”."
-        }
         return "No AI edits. Tap \(toggle) while speaking to refine your words."
     }
 }

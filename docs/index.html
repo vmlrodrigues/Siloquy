@@ -3,20 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Dictate, refine and translate on your Mac. Siloquy is free, open source and works offline after setup.">
-  <title>Siloquy — Dictation for Mac</title>
+  <meta name="description" content="Free, on-device dictation. Download Siloquy for Mac or join the iPhone beta via TestFlight.">
+  <title>Siloquy — Dictation for Mac and iPhone</title>
   <link rel="icon" href="siloquy.svg?v=38631f8d7f">
-  <link rel="stylesheet" href="site.css?v=8e9760ce8e">
-  <script defer src="site.js?v=23774a9cf5"></script>
+  <link rel="stylesheet" href="site.css?v=94cfe7d22a">
+  <script defer src="site.js?v=da4891980d"></script>
 </head>
-<body>
+<body class="home">
 <a class="skip" href="#main">Skip to content</a>
 <header class="mast wrap">
-  <a class="brand" href="index.html"><img src="siloquy.svg?v=38631f8d7f" width="46" height="46" alt="">Siloquy</a>
+  <a class="brand" href="index.html" aria-label="Siloquy home"><img src="siloquy.svg?v=38631f8d7f" width="46" height="46" alt=""><span>Siloquy</span></a>
   <nav aria-label="Main">
-    <a href="guide.html">Using Siloquy</a>
-    <a href="guide.html#setup">Setup</a>
+    <a href="iphone.html" class="phone-link">iPhone <span>Beta</span></a>
+    <a href="guide.html">Mac guide</a>
+    <a class="mac-setup" href="guide.html#setup">Setup</a>
     <a href="guide.html#help">Help</a>
+    <a href="about.html">About</a>
   </nav>
 </header>
 <main id="main">
@@ -30,6 +32,7 @@
         <a href="guide.html#shortcuts">Keyboard shortcuts <span aria-hidden="true">→</span></a>
       </div>
       <p class="caption">Apple silicon · macOS 14+ · Free and open source</p>
+      <a class="phone-route" href="iphone.html"><svg aria-hidden="true" viewBox="0 0 16 24" width="14" height="21" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="1.75" y="1.5" width="12.5" height="21" rx="3"/><path d="M6 4h4M6 20h4" stroke-linecap="round"/></svg>Try the iPhone beta <span aria-hidden="true">→</span></a>
     </div>
     <div class="art" aria-hidden="true">
       <svg class="ribbon" viewBox="0 0 420 350" preserveAspectRatio="none">
@@ -56,7 +59,7 @@
     </a>
     <a href="guide.html#writing-tools">
       <kbd>Option ⌥</kbd>
-      <span><strong>Switch output</strong>Tap while speaking to switch writing tools on or off.</span>
+      <span><strong>Switch output</strong>Tap while speaking to switch between Original and Refine wording.</span>
     </a>
     <a href="guide.html#paste-last">
       <kbd aria-label="Shift Command R">⇧⌘R</kbd>
@@ -65,7 +68,7 @@
   </section>
   <section class="example wrap" id="examples" aria-labelledby="example-title">
     <div>
-      <p class="eyebrow">A dictation example</p>
+      <p class="eyebrow">A Mac dictation example</p>
       <h2 id="example-title">One thought.<br><em>Three ways to write it.</em></h2>
       <p>Try the same sentence three ways. Refine and translate with the optional Gemma download. Everything runs on your Mac.</p>
       <a class="more" href="guide.html#writing-tools">How writing tools work <span aria-hidden="true">→</span></a>
@@ -94,7 +97,7 @@
   </section>
   <section class="start wrap" aria-labelledby="start-title">
     <div><p class="eyebrow">Getting started</p>
-      <h2 id="start-title">Set up Siloquy.</h2>
+      <h2 id="start-title">Set up Siloquy for Mac.</h2>
       <p>This guide covers Siloquy 1.0. Check the <a href="https://github.com/vmlrodrigues/Siloquy/releases/latest">release notes</a> for the version available now.</p>
       <a class="more" href="https://github.com/vmlrodrigues/Siloquy/releases/latest/download/Siloquy.dmg">Download for Mac <span aria-hidden="true">↓</span></a>
     </div>
@@ -107,8 +110,8 @@
   </section>
 </main>
 <footer class="wrap">
-  <p>Siloquy by Victor Rodrigues. Thanks to Prakash Joshi Pax for making <a href="https://github.com/Beingpax/VoiceInk">VoiceInk</a> open source and giving Siloquy its start.</p>
-  <nav aria-label="Footer"><!--email_off--><a href="mailto:siloquy@jeunj.com">Support</a><!--/email_off--><a href="https://github.com/vmlrodrigues/Siloquy">GitHub ↗</a><a href="https://github.com/vmlrodrigues/Siloquy/releases">Releases</a><a href="https://github.com/vmlrodrigues/Siloquy/blob/main/LICENSE">GPL v3</a></nav>
+  <p>Siloquy by Victor Rodrigues. <a href="about.html">Why I built it</a><br>Thanks to Prakash Joshi Pax for making <a href="https://github.com/Beingpax/VoiceInk">VoiceInk</a> open source and giving Siloquy its start.</p>
+  <nav aria-label="Footer"><a href="iphone.html">iPhone</a><a href="iphone-privacy.html">iPhone privacy</a><!--email_off--><a href="mailto:siloquy@jeunj.com">Support</a><!--/email_off--><a href="https://github.com/vmlrodrigues/Siloquy">GitHub ↗</a><a href="https://github.com/vmlrodrigues/Siloquy/releases">Releases</a><a href="https://github.com/vmlrodrigues/Siloquy/blob/main/LICENSE">GPL v3</a></nav>
 </footer>
 </body>
 </html>

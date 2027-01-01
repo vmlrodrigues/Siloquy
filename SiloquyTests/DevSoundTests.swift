@@ -8,6 +8,51 @@ struct DevSoundTests {
     typealias Cue = CustomSoundManager.SoundType
     typealias Sound = CustomSoundManager.BuiltInSound
 
+    private final class CueRecorder: Recorder {
+        var cues: [RecordingStartCue] = []
+        var completions: [@MainActor @Sendable () -> Void] = []
+        var muteDelays: [UInt64] = []
+        var soundsEnabled = true
+
+        override func playStartCue(_ cue: RecordingStartCue, afterStart: @escaping @MainActor @Sendable () -> Void) {
+            guard soundsEnabled else { afterStart(); return }
+            cues.append(cue)
+            completions.append(afterStart)
+        }
+
+        override func scheduleSystemMute(afterDelayNanoseconds delay: UInt64) {
+            muteDelays.append(delay)
+        }
+    }
+
+    @Test func muteWaitsForPlaybackAndOldCuesCannotMuteTheNextTake() throws {
+        let recorder = CueRecorder()
+        recorder.beginDictation()
+        #expect(recorder.cues.isEmpty)
+        recorder.signalReady()
+        recorder.signalReady()
+        try #require(recorder.cues.count == 1)
+        #expect(recorder.muteDelays.isEmpty)
+        recorder.beginDictation()
+        #expect(recorder.cues[0].isCancelled)
+        recorder.signalReady()
+        try #require(recorder.cues.count == 2)
+        recorder.completions[0]()
+        #expect(recorder.muteDelays.isEmpty)
+        recorder.completions[1]()
+        #expect(recorder.muteDelays == [250_000_000])
+    }
+
+    @Test func disabledSoundsStillScheduleMuteOnce() {
+        let recorder = CueRecorder()
+        recorder.soundsEnabled = false
+        recorder.beginDictation()
+        recorder.signalReady()
+        recorder.signalReady()
+        #expect(recorder.cues.isEmpty)
+        #expect(recorder.muteDelays == [250_000_000])
+    }
+
     @Test func defaultCuesAreBundledAndPlayable() throws {
         #expect(Cue.start.defaultBuiltInSound == .velvet)
         #expect(Cue.stop.defaultBuiltInSound == .felt)

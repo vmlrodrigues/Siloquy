@@ -26,11 +26,7 @@ class Recorder: NSObject, ObservableObject {
     private var smoothedAverage: Float = 0
     private var smoothedPeak: Float = 0
 
-    /// Audio chunk callback for streaming. Can be updated while recording;
-    /// changes are forwarded to the live CoreAudioRecorder.
-    var onAudioChunk: ((_ data: Data) -> Void)? {
-        didSet { recorder?.onAudioChunk = onAudioChunk }
-    }
+    private var startCue: RecordingStartCue?
     
     enum RecorderError: Error {
         case couldNotStartRecording
@@ -110,6 +106,7 @@ class Recorder: NSObject, ObservableObject {
 
     #if SILOQUY_REDESIGN
     func beginDictation() {
+        cancelStartCue()
         feedback = DictationFeedback()
     }
 
@@ -118,6 +115,29 @@ class Recorder: NSObject, ObservableObject {
         take.audioRestored()
     }
     #endif
+
+    func signalReady() {
+        guard startCue == nil else { return }
+        let cue = RecordingStartCue()
+        startCue = cue
+        // Bluetooth can block play() while the output route changes. Give
+        // the start sound its usual 250 ms only once playback has begun.
+        playStartCue(cue) { [weak self] in
+            guard let self, self.startCue === cue else { return }
+            self.scheduleSystemMute()
+        }
+    }
+
+    func playStartCue(_ cue: RecordingStartCue, afterStart: @escaping @MainActor @Sendable () -> Void) {
+        SoundManager.shared.playStartSound(for: cue, afterStart: afterStart)
+    }
+
+    private func cancelStartCue() {
+        startCue?.cancel()
+        startCue = nil
+        audioMuteTask?.cancel()
+        audioMuteTask = nil
+    }
 
     func scheduleSystemMute(afterDelayNanoseconds delay: UInt64 = 250_000_000) {
         audioMuteTask?.cancel()
@@ -128,7 +148,7 @@ class Recorder: NSObject, ObservableObject {
         }
     }
 
-    func startRecording(toOutputFile url: URL) async throws {
+    func startRecording(toOutputFile url: URL, input: RecordingInput) async throws {
         logger.notice("startRecording called – deviceID=\(self.deviceManager.getCurrentDevice(), privacy: .public), file=\(url.lastPathComponent, privacy: .public)")
         deviceManager.isRecordingActive = true
 
@@ -147,8 +167,7 @@ class Recorder: NSObject, ObservableObject {
         audioRestorationTask = nil
         audioMeterUpdateTimer?.cancel()
 
-        let coreAudioRecorder = CoreAudioRecorder()
-        coreAudioRecorder.onAudioChunk = onAudioChunk
+        let coreAudioRecorder = CoreAudioRecorder(input: input)
         recorder = coreAudioRecorder
 
         do {
@@ -189,15 +208,13 @@ class Recorder: NSObject, ObservableObject {
 
     func stopRecording() async {
         logger.notice("stopRecording called")
-        audioMuteTask?.cancel()
-        audioMuteTask = nil
+        cancelStartCue()
         audioMeterUpdateTimer?.cancel()
         audioMeterUpdateTimer = nil
 
         // Capture current recorder to stop it on the serial hardware queue
         let currentRecorder = self.recorder
         recorder = nil
-        onAudioChunk = nil
 
         await withCheckedContinuation { continuation in
             audioSetupQueue.async {

@@ -1,10 +1,111 @@
 #if SILOQUY_REDESIGN
+import CoreAudio
 import SwiftUI
 import Testing
 @testable import Siloquy
 
 @MainActor
 struct EmberRecorderTests {
+    @Test(arguments: [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE])
+    func bluetoothHintIsImmediateAndClearsOnRouteChange(transport: UInt32) {
+        let readout = RecorderReadout()
+        let input = RecordingInput()
+        readout.transition(to: .starting)
+        input.select(transport: transport)
+        readout.watchStartup(of: input)
+        #expect(readout.waitingForMic)
+        #expect(readout.startedAt == nil)
+        input.select(transport: kAudioDeviceTransportTypeBuiltIn)
+        readout.watchStartup(of: input)
+        #expect(!readout.waitingForMic)
+    }
+
+    @Test func bluetoothHintStaysUntilRecordingOrCancellation() {
+        let input = RecordingInput()
+        let old = RecordingInput()
+        let quick = RecorderReadout()
+        let cancelled = RecorderReadout()
+        for (readout, source) in [(quick, input), (cancelled, old)] {
+            readout.transition(to: .starting)
+            source.select(transport: kAudioDeviceTransportTypeBluetooth)
+            readout.watchStartup(of: source)
+            #expect(readout.waitingForMic)
+        }
+        [Int16](repeating: 1, count: 1920).withUnsafeBufferPointer(input.receive)
+        #expect(input.isReady)
+        #expect(quick.waitingForMic)
+        quick.transition(to: .recording)
+        #expect(quick.startedAt != nil)
+        cancelled.transition(to: .busy)
+        #expect(!cancelled.waitingForMic)
+        cancelled.transition(to: .starting)
+        #expect(!quick.waitingForMic)
+        #expect(!cancelled.waitingForMic)
+    }
+
+    @Test(arguments: [true, false])
+    func bluetoothHintFitsBothCompactRecorders(reducedMotion: Bool) throws {
+        let output = EmberOutput(source: .english, prompt: nil)
+        let title = try #require(output.status(for: .starting, waitingForMic: true))
+        #expect(title == "Starting mic")
+        #expect(output.status(for: .starting) == "Starting")
+        #expect(output.status(for: .recording, waitingForMic: true) == nil)
+        let label = EmberStatusLabel(title: title)
+        let ideal = NSHostingController(rootView: label).sizeThatFits(in: CGSize(width: 300, height: 80))
+        for placement in [EmberPlacement.floating, .notch(cameraWidth: 180, menuHeight: 32)] {
+            let view = EmberSurface(placement: placement, state: .starting, output: output, words: "",
+                                    waitingForMic: true, reduceMotion: reducedMotion) {
+                EmberWaveform(input: nil)
+            } duration: { EmptyView() } button: { EmptyView() }
+            let required = NSHostingController(rootView: view).sizeThatFits(in: placement.panelSize)
+            let width = placement.width(expanded: false, output: output)
+            #expect(required == CGSize(width: width, height: placement.rowHeight))
+            let wing = (width - placement.gap) / 2 - (placement.isNotch ? EmberPlacement.shoulder : 0)
+            #expect(ideal.width + EmberPlacement.outputTrailingInset <= wing)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func waitingIndicatorStaysVisibleWhenTheRecorderMoves(reducedMotion: Bool) async throws {
+        let output = EmberOutput(source: .english, prompt: nil)
+        for placement in [EmberPlacement.floating, .notch(cameraWidth: 180, menuHeight: 32)] {
+            let row = EmberSurface(placement: placement, state: .starting, output: output, words: "",
+                                   waitingForMic: true, reduceMotion: reducedMotion) {
+                EmptyView()
+            } duration: { EmptyView() } button: { EmptyView() }
+            let width = placement.width(expanded: false, output: output)
+            let size = CGSize(width: width, height: placement.rowHeight)
+            let window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            let host = NSHostingView(rootView: row.frame(maxWidth: .infinity))
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+            window.setContentSize(CGSize(width: width + 200, height: size.height))
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+            let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: image)
+            // Check the meter slot alone. The status label is also orange.
+            let centre = host.bounds.midX - width / 2 + (placement.isNotch ? EmberPlacement.shoulder + 18 : 16) + 13
+            let scale = CGFloat(image.pixelsWide) / host.bounds.width
+            var visible = false
+            for x in Int((centre - 12) * scale)...Int((centre + 12) * scale) where !visible {
+                for y in 0..<image.pixelsHigh {
+                    if let color = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                       color.alphaComponent > 0.6, color.redComponent > 0.8,
+                       color.greenComponent > 0.35, color.blueComponent < 0.55 {
+                        visible = true
+                        break
+                    }
+                }
+            }
+            #expect(visible, "Missing Ember waiting indicator in \(placement)")
+        }
+    }
+
     @Test(arguments: ["", "This is a longer sentence to check live captions while Gemma is unavailable."])
     func unavailableTranslationIsExplicitInBothRecorders(_ words: String) throws {
         let pt = try #require(DictationLanguage.named("pt-PT"))

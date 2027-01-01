@@ -168,6 +168,19 @@ enum DevUpgrade {
         let usedWriting: Bool
         private let needsRecordingShortcut: Bool
 
+        /// Original is a starting preference. Someone who chose it can still
+        /// switch to refinement or translation for an individual dictation.
+        enum WritingSetup {
+            case optional, restore
+        }
+
+        @MainActor
+        func writingSetup(for gemma: GemmaService, startsEnhanced: Bool) -> WritingSetup? {
+            guard gemma.needsSetup else { return nil }
+            if usedWriting || startsEnhanced { return .restore }
+            return gemma.isModelDownloaded ? nil : .optional
+        }
+
         /// Only the user's active workflow can take priority over dismissal.
         /// Replaying the summary must not turn old notices into new conflicts.
         func nextStep(speechReady: Bool, canPrepareSpeech: Bool, translationNeedsSetup: Bool,

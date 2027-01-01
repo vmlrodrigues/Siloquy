@@ -1,10 +1,98 @@
 #if SILOQUY_REDESIGN
 import Foundation
 import SwiftData
+import SwiftUI
 import Testing
 @testable import Siloquy
 
 struct DevHistoryTests {
+    @MainActor
+    @Test func recentSectionRefreshesWhileHomeStaysOpen() async throws {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: Transcription.self, configurations: config)
+        let context = container.mainContext
+        let first = Transcription(text: "First", duration: 1, transcriptionStatus: .completed)
+        first.timestamp = Date().addingTimeInterval(-10)
+        context.insert(first)
+        try context.save()
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 400),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        var height: CGFloat = 0
+        let root = DevRecentHistory { _ in }
+            .modelContainer(container)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        let host = NSHostingView(rootView: root)
+        window.contentView = host
+        func waitUntil(_ ready: () -> Bool) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+            repeat {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(20))
+            } while !ready() && ContinuousClock.now < deadline
+            try #require(ready())
+        }
+        try await waitUntil { height > 0 }
+        let pending = Transcription(text: "", duration: 1)
+        context.insert(pending)
+        try context.save()
+        let oneRow = height
+        pending.text = "Second"
+        pending.transcriptionStatus = TranscriptionStatus.completed.rawValue
+        try context.save()
+        try await waitUntil { height > oneRow + 35 }
+        context.delete(pending)
+        try context.save()
+        try await waitUntil { height == oneRow }
+    }
+
+    @MainActor
+    @Test func recentDictationsScanPastOldPlaceholdersWithoutChangingHistory() throws {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: Transcription.self, configurations: config)
+        let context = container.mainContext
+        let now = Date()
+        var age = 0
+        @discardableResult
+        func add(_ text: String, _ status: TranscriptionStatus = .completed) -> Transcription {
+            let entry = Transcription(text: text, duration: 1, transcriptionStatus: status)
+            entry.timestamp = now.addingTimeInterval(-Double(age))
+            age += 1
+            context.insert(entry)
+            return entry
+        }
+        let cancelled = add(Transcription.canceledTranscriptionText, .canceled)
+        let silent = add("")
+        add("Recognition failed", .failed)
+        add("In progress", .pending)
+        let live = add("Still recording", .pending)
+        live.transcriptionDuration = 1
+        live.audioFileURL = "file:///recording.wav"
+        add("").enhancedText = "Enhancement failed: unavailable"
+        for _ in 0..<27 { add(" \n\t") }
+        try context.save()
+        #expect(try DevRecentHistory.recentDictations(in: context).isEmpty)
+
+        let spoken = add("Cancelled")
+        spoken.transcriptionStatus = nil
+        let imported = add("No speech", .pending)
+        imported.transcriptionDuration = 1
+        imported.audioFileURL = "file:///transcribed_test.wav"
+        let enhanced = add("")
+        enhanced.enhancedText = "Only the refined text remains"
+        let oldest = add("Older recording")
+        try context.save()
+        #expect(try DevRecentHistory.recentDictations(in: context).map(\.id) == [spoken.id, imported.id, enhanced.id])
+        #expect(try context.fetchCount(FetchDescriptor<Transcription>()) == age)
+        #expect(cancelled.historyStatus == .canceled && silent.text.isEmpty)
+        #expect(!context.hasChanges)
+        context.delete(spoken)
+        try context.save()
+        #expect(try DevRecentHistory.recentDictations(in: context).map(\.id) == [imported.id, enhanced.id, oldest.id])
+    }
+
     @MainActor
     @Test(arguments: [true, false])
     func fileWarningSurvivesLanguageChangeAndUndo(translation: Bool) throws {

@@ -115,6 +115,31 @@ footer, footer nav { font-size: 14px }
 footer p { text-wrap: balance }
 footer nav { flex-shrink: 0; gap: 10px 21px; flex-wrap: wrap }
 
+/* A short note from Victor, set alongside the guides. */
+.about .wrap { max-width: 1070px }
+.about [aria-current] { color: var(--accent) }
+.letter {
+  display: grid; grid-template-columns: 34% minmax(0, 60%); justify-content: space-between;
+  padding-block: clamp(52px, 7vw, 100px)
+}
+.letter header { align-self: start; position: sticky; top: 70px }
+.letter h1 { font-size: clamp(48px, 5.5vw, 74px); margin: 22px 0; line-height: 1.04 }
+.letter h1 em { display: block }
+.byline { font-size: 16px; color: var(--ink); font-weight: 560 }
+.letter article { font-size: clamp(17px, 1.5vw, 19px); line-height: 1.65 }
+.letter article p { text-wrap: pretty; color: var(--ink) }
+.letter article p:first-child { font: 500 clamp(24px, 2.3vw, 31px)/1.31 var(--serif); letter-spacing: -.022em }
+.letter article p + p { margin-top: 1.25em }
+@media (max-width: 880px) {
+  .letter { display: block; padding-block: 38px 52px }
+  .about .letter { max-width: 640px }
+  .letter header { position: static; margin-bottom: 30px }
+  .letter h1 { margin: 15px 0 12px }
+}
+@media (max-height: 430px) {
+  .letter header { position: static }
+}
+
 /* Use the same offline guide and fragment links for both paths. Older browsers
    that don't support :has show both chapters in reading order. */
 @supports selector(:has(*)) {
@@ -153,6 +178,17 @@ article li { padding-left: .35em; margin-bottom: 12px }
 article li::marker { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums }
 aside { border-left: 3px solid var(--ember); padding: 12px 21px; margin-top: 26px; background: var(--soft); color: var(--muted); border-radius: 0 12px 12px 0 }
 article blockquote { padding-left: 25px; border-left: 3px solid var(--ember); font-style: italic; font-size: 27px }
+/* Static examples of the two states in the Mac recorder. */
+.guide #bluetooth-mic { scroll-margin-top: 104px }
+.keys a[href="#bluetooth-mic"] { white-space: nowrap }
+.mic-cues { display: flex; flex-wrap: wrap; gap: 22px; margin: 24px 0; padding: 24px 12px 19px; border-radius: 16px; background: var(--soft) }
+.mic-cues figure { flex: 1 1 200px; margin: 0; text-align: center }
+.mic-cues figcaption { margin-top: 10px; font-size: 15px }
+.mic-recorder { display: flex; align-items: center; width: 192px; max-width: 100%; height: 42px; padding: 0 12px 0 16px; margin: auto; border-radius: 24px; color: #ff7845; background: linear-gradient(155deg, #332e29, #171615); box-shadow: inset 0 0 0 1px #ffffff24, 0 4px 8px #251d172b; font: 500 13px/1 var(--sans) }
+.mic-spinner { width: 16px; height: 16px; margin: 0 auto 0 5px; border: 2px solid #ff8f52; border-right-color: transparent; border-radius: 50% }
+.mic-time { margin-left: 9px; font-variant-numeric: tabular-nums; color: white }
+.mic-output { margin-left: auto; padding: 7px 10px; border-radius: 15px; color: white; background: #ffffff1f }
+.mic-output::after { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 0 3px 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg) }
 details { border-bottom: 1px solid var(--line); padding: 0 0 0 1px }
 details:first-of-type { border-top: 1px solid var(--line) }
 details[open] { padding-bottom: 22px }
@@ -245,6 +281,7 @@ kbd + kbd { margin-left: 3px }
   .download span { display: none }
 }
 @media (max-width: 490px) {
+  .guide #bluetooth-mic { scroll-margin-top: 86px }
   .guide .brand span { display: none }
   .mast { gap: 10px }
   .mast nav { gap: 14px; font-size: 13px }
@@ -299,4 +336,102 @@ kbd + kbd { margin-left: 3px }
   .guide .mast { position: static }
   details::details-content { display: block; content-visibility: visible }
   .sample [hidden] { display: block !important }
+}
+
+/* The Mac app embeds the homepage, but phone previews live on the website. */
+.phone-link, .phone-route { display: inline-flex; align-items: center; gap: 8px }
+.phone-link span { font-size: .78em; font-weight: 650; color: var(--accent); border: 1px solid var(--line); border-radius: 18px; padding: 1px 8px }
+.phone-route { font-size: 15px; font-weight: 600; text-decoration: none; color: var(--accent); margin-top: 10px; min-height: 44px }
+.phone-route:hover { text-decoration: underline }
+.home footer nav { max-width: 52%; justify-content: end }
+.phone-intro {
+  display: grid; grid-template-columns: minmax(0, 58fr) minmax(0, 42fr); align-items: center;
+  gap: 32px; padding-block: clamp(36px, 6vh, 78px)
+}
+.phone-intro h1 { font-size: clamp(60px, 7.55vw, 93px); line-height: 1.02; margin: 22px 0 26px }
+.phone-intro .actions .primary { gap: 9px; padding: 11px 19px 11px 13px }
+.phone .actions a:not(.primary) { display: inline-flex; gap: 10px; align-items: center }
+.phone .actions a:not(.primary) span { color: var(--accent) }
+.preview { margin: 0; display: grid; justify-items: center; gap: 22px; isolation: isolate; position: relative }
+.preview::before {
+  position: absolute; z-index: -1; content: ""; inset: 3% -4% 10%;
+  background: radial-gradient(ellipse closest-side, #ff80475c, #ff905329 63%, transparent)
+}
+.device {
+  width: clamp(192px, min(25vw, 27vh), 271px); aspect-ratio: 1206 / 2622;
+  border-radius: 15.3% / 7.1%; background: #1e1917; position: relative;
+  box-shadow: 0 0 0 5px #100f0f, 0 0 0 6px #807e79, 0 0 0 8px #3b3835, 0 21px 27px -6px #22100440
+}
+.device::before { content: ""; position: absolute; inset: 20% auto auto -10px; width: 3px; height: 5%; border-radius: 2px; background: var(--ember); box-shadow: 0 39px #726961, 0 71px #726961 }
+.device::after { content: ""; position: absolute; top: 1.4%; width: 30%; height: 4%; border-radius: 36px; background: #000; left: 35% }
+.device > div, .device img { display: block; width: 100%; height: auto; border-radius: inherit }
+.preview .choices { gap: 2px; background: var(--soft); padding: 4px; border-radius: 38px; justify-content: center }
+.preview .choices button { min-height: 44px }
+.phone .take { margin: 24px 0; list-style: none; padding: 0; counter-reset: take }
+.take li { padding-inline-start: 39px; position: relative; counter-increment: take }
+.take li::before { content: counter(take); position: absolute; top: 1px; left: 0; border: 1px solid var(--accent); color: var(--accent); font: 600 14px/24px var(--sans); width: 24px; text-align: center; border-radius: 100% }
+.phone article .eyebrow { color: var(--accent); margin: 0 0 14px }
+.beta-status { display: flex; align-items: center; gap: 9px; margin-top: 16px; font-size: 14px }
+.beta-status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ember) }
+.testflight-app {
+  display: inline-flex; align-items: center; gap: 12px; padding: 9px 18px 9px 9px; margin: 22px 0 12px;
+  border: 1px solid var(--line); border-radius: 20px; background: var(--panel);
+  color: var(--muted); font-size: 14px; line-height: 1.4; text-decoration: none
+}
+.testflight-app strong { display: block; font-size: 18px }
+.testflight-app span:last-child { margin-left: 12px; font-size: 21px; color: var(--accent) }
+.testflight-app:hover { border-color: var(--accent); color: var(--muted) }
+.testflight-app:hover strong { color: var(--accent) }
+.phone article .beta-note { font-size: 14px; max-width: 53ch }
+.beta-privacy { display: inline-flex; align-items: center; min-height: 44px }
+.phone details + p { margin-top: 18px }
+.phone .mast nav a, .phone-policy .mast nav a { min-height: 44px; display: inline-flex; align-items: center }
+.phone .contents, .phone-policy .contents { max-height: calc(100vh - 78px); overflow: auto }
+@media (max-width: 940px) {
+  .home footer { flex-direction: column; align-items: flex-start; gap: 12px }
+  .home footer nav { justify-content: start; max-width: 100% }
+  .phone-intro { grid-template-columns: 56fr 44fr; gap: 16px }
+  .phone-intro h1 { font-size: 6.8vw }
+  .phone-intro .actions { flex-direction: column; align-items: start; gap: 6px }
+}
+@media (max-width: 880px) {
+  .phone .contents, .phone-policy .contents { max-height: none; overflow: visible }
+}
+@media (max-width: 740px) {
+  .phone-intro { display: block; padding: 30px 0 }
+  .phone-intro h1 { font-size: clamp(41px, 11.2vw, 67px); margin: 17px 0 19px }
+  .phone-intro .actions { flex-direction: row; align-items: center; gap: 4px 18px; margin-top: 20px }
+  .beta-status { margin-top: 12px; font-size: 13px }
+  .phone-intro .preview { margin-top: 39px }
+  .preview::before { inset-inline: 0 }
+  .device { width: min(59vw, 235px) }
+  .home .mac-setup { display: none }
+  .phone .mast, .phone-policy .mast { padding-block: 10px }
+  .phone .mast nav { gap: 16px }
+  .phone .mast .brand span { display: none }
+}
+@media (max-width: 540px) {
+  .phone-link span { display: none }
+  .phone-link { color: var(--accent) }
+  .phone-intro .actions { font-size: 14px }
+  .phone-intro .actions .primary { padding: 9px 14px 9px 10px; gap: 6px }
+  .phone-route { font-size: 14px; margin-top: 6px }
+  .phone .mast nav { gap: clamp(9px, 3vw, 15px); font-size: 13px }
+  .phone .mast { width: 94% }
+  .phone-intro .actions a:not(.primary) { white-space: normal; gap: 4px }
+  .home footer nav { flex-shrink: 1 }
+}
+@media (max-width: 380px) {
+  .phone .mast nav, .home .mast nav { font-size: 12px; gap: 10px }
+  .phone .mast .brand img, .home .mast .brand img { width: 28px; height: 28px }
+  .home .mast { width: 94% }
+  .about .mast { width: 94% }
+  .about .mast nav { gap: 12px; font-size: 13px }
+}
+@media (max-width: 360px) {
+  .home .mast .brand span { display: none }
+}
+@media print {
+  .preview, .testflight-app, .phone-route { display: none }
+  .letter header { position: static }
 }

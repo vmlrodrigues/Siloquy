@@ -152,7 +152,7 @@ struct DevelopmentShortcutTests {
                     state = state == .idle ? .recording : .idle
                 },
                 cancelRecording: { reason in
-                    #expect(reason == .standard)
+                    #expect(reason == .stopDuringStartup)
                     cancellations += 1
                     state = .idle
                 }
@@ -177,7 +177,7 @@ struct DevelopmentShortcutTests {
                 recordingState: { state },
                 toggleMiniRecorder: { state = .starting },
                 cancelRecording: { reason in
-                    #expect(reason == .standard)
+                    #expect(reason == .stopDuringStartup)
                     state = .idle
                     cancellations += 1
                 }

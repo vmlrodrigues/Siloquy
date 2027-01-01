@@ -43,7 +43,7 @@ struct DevKeyboardShortcuts: View {
             Section {
                 row(.primaryRecording, detail: recordingDetail,
                     gesture: $manager.primaryRecordingShortcutMode)
-                row(.toggleEnhancement, detail: "Switch between Original and your writing tool while recording.")
+                row(.toggleEnhancement, detail: "Switch between Original and Refine wording in the language you’re speaking.")
                 row(.pasteLastEnhancement, detail: "Paste the refined or translated text when available, otherwise the original.")
             } footer: {
                 if engine.recordingState != .idle {

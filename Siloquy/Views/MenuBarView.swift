@@ -28,7 +28,7 @@ struct MenuBarView: View {
         switch engine.recordingState {
         case .idle: "Start dictation"
         case .recording: "Stop dictation"
-        case .starting: "Starting microphone…"
+        case .starting: "Cancel dictation"
         case .transcribing: "Transcribing…"
         case .enhancing: "Enhancing…"
         case .busy: "Working…"
@@ -49,9 +49,19 @@ struct MenuBarView: View {
     var body: some View {
         VStack {
             #if SILOQUY_REDESIGN
-            Button(recorderAction) { recorderUIManager.handleToggleMiniRecorder() }
-                .disabled(engine.recordingState != .recording &&
-                          (engine.recordingState != .idle || files.isProcessingAudio || languages.isPreparingOffline))
+            if engine.recordingState == .starting {
+                Button(recorderAction) {
+                    let startID = engine.activeRecordingStartID
+                    Task { @MainActor in
+                        guard let startID, engine.activeRecordingStartID == startID else { return }
+                        await recorderUIManager.cancelRecording()
+                    }
+                }
+            } else {
+                Button(recorderAction) { recorderUIManager.handleToggleMiniRecorder() }
+                    .disabled(engine.recordingState != .recording &&
+                              (engine.recordingState != .idle || files.isProcessingAudio || languages.isPreparingOffline))
+            }
             Button("Open \(AppContainer.displayName)") { menuBarManager.openMainWindowAndNavigate(to: "Home") }
             if shortcuts.needsAccessReview {
                 Divider()
@@ -301,10 +311,10 @@ struct MenuBarView: View {
             
             #if SILOQUY_REDESIGN
             Menu("Help and Support") {
-                Link("Getting started", destination: SiloquyGuide.setup.url)
-                Link("Keyboard shortcuts", destination: SiloquyGuide.shortcuts.url)
-                Link("Writing tools", destination: SiloquyGuide.writingTools.url)
-                Link("Troubleshooting", destination: SiloquyGuide.help.url)
+                Button("Getting started") { SiloquyGuide.setup.open() }
+                Button("Keyboard shortcuts") { SiloquyGuide.shortcuts.open() }
+                Button("Writing tools") { SiloquyGuide.writingTools.open() }
+                Button("Troubleshooting") { SiloquyGuide.help.open() }
                 Divider()
                 Button("Contact support", action: EmailSupport.openSupportEmail)
             }

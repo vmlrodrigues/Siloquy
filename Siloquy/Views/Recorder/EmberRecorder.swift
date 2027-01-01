@@ -25,7 +25,8 @@ struct EmberRecorder: View {
             let output = EmberOutput(source: languages.current, prompt: prompt,
                                      needsSetup: state == .recording && prompt != nil && gemma.needsSetup)
             let words = showWords && state == .recording ? EmberCaption.tail(readout.transcript) : ""
-            EmberSurface(placement: placement, state: state, output: output, words: words) {
+            EmberSurface(placement: placement, state: state, output: output, words: words,
+                         waitingForMic: readout.waitingForMic, reduceMotion: reduceMotion) {
                 EmberMeter(recorder: recorder, state: state)
             } duration: {
                 if state == .recording {
@@ -100,16 +101,44 @@ extension Color {
     static let ember = Color(red: 1, green: 0.56, blue: 0.32)
 }
 
+private struct EmberMicSpinner: View {
+    var body: some View {
+        // Only advance the arc. A repeating view animation can also animate
+        // the indicator's position as the recorder settles into its frame.
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
+            let turn = tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.85) / 0.85
+            Circle().trim(from: 0, to: 0.74)
+                .stroke(Color.ember, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(360 * turn))
+        }
+        .frame(width: 14, height: 14)
+    }
+}
+
 struct EmberSurface<Meter: View, DurationLabel: View, OutputButton: View>: View {
     let placement: EmberPlacement
     let state: RecordingState
     let output: EmberOutput
     let words: String
+    var waitingForMic = false
+    var reduceMotion = false
     @ViewBuilder let meter: () -> Meter
     @ViewBuilder let duration: () -> DurationLabel
     @ViewBuilder let button: () -> OutputButton
 
     private var expanded: Bool { !words.isEmpty || output.warning != nil }
+
+    @ViewBuilder private var indicator: some View {
+        if state == .starting && waitingForMic {
+            if reduceMotion {
+                Image(systemName: "hourglass").foregroundStyle(Color.ember)
+            } else {
+                EmberMicSpinner()
+            }
+        } else {
+            meter()
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -126,7 +155,7 @@ struct EmberSurface<Meter: View, DurationLabel: View, OutputButton: View>: View 
     private var controls: some View {
         HStack(spacing: 0) {
             HStack(spacing: 9) {
-                meter()
+                indicator
                     .frame(width: 26, height: 26)
                     .accessibilityHidden(true)
                 duration()
@@ -140,11 +169,8 @@ struct EmberSurface<Meter: View, DurationLabel: View, OutputButton: View>: View 
             Color.clear.frame(width: placement.gap)
 
             Group {
-                if let status = output.status(for: state) {
-                    Text(status)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(Color.ember)
-                        .padding(.trailing, 5)
+                if let status = output.status(for: state, waitingForMic: waitingForMic) {
+                    EmberStatusLabel(title: status)
                 } else {
                     button()
                 }
@@ -200,6 +226,17 @@ struct EmberSurface<Meter: View, DurationLabel: View, OutputButton: View>: View 
                 .shadow(color: .black.opacity(0.28), radius: 7, y: 5)
                 .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
         }
+    }
+}
+
+struct EmberStatusLabel: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(Color.ember)
+            .padding(.trailing, 5)
     }
 }
 
