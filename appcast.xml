@@ -7,7 +7,78 @@
         <link>https://github.com/vmlrodrigues/Siloquy</link>
         <description>Siloquy release updates</description>
         <language>en</language>
-                                                                                                                                                                                                                        <item>
+                                                                                                                                                                                                                                <item>
+            <title>Siloquy 1.0.2</title>
+            <pubDate>Fri, 01 Jan 2027 05:44:24 +0000</pubDate>
+            <sparkle:version>1.0.2</sparkle:version>
+            <sparkle:shortVersionString>1.0.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:fullReleaseNotesLink>https://github.com/vmlrodrigues/Siloquy/blob/main/CHANGES.md</sparkle:fullReleaseNotesLink>
+            <description><![CDATA[
+    <style>
+      body { background:#fff; color:#1d1d1f; margin:0; padding:14px 16px;
+             font:13px/1.5 -apple-system, system-ui, sans-serif; }
+      h2 { font-size:1.6em; font-weight:700; color:#0a84ff; margin:1.4em 0 .4em; }
+      section:first-of-type h2 { margin-top:.1em; }
+      .sparkle-installed-version, .sparkle-installed-version ~ section { display:none; }
+      a:link, a:visited { color:#0066cc; }
+      h3 { font-size:.8em; font-weight:700; text-transform:uppercase;
+           letter-spacing:.05em; color:#86868b; margin:1.1em 0 .35em; }
+      ul { margin:.2em 0 .9em; padding-left:1.25em; }
+      li { margin:.35em 0; }
+      code { font-family:ui-monospace, SFMono-Regular, monospace; font-size:.88em;
+             background:#f0f0f2; padding:.08em .35em; border-radius:4px; }
+      strong { font-weight:700; }
+    </style>
+    <section data-sparkle-version="1.0.2">
+    <h2>1.0.2 — 2027-01-01</h2>
+    <ul>
+      <li>If your AirPods are slow to wake up, Siloquy gives them one more nudge. Wait for the timer, then speak.</li>
+      <li>Help links now open the right section of the online guide. Your words still stay on your Mac.</li>
+    </ul>
+    </section>
+    <section data-sparkle-version="1.0.1">
+    <h2>1.0.1 — 2027-01-01</h2>
+    <ul>
+      <li>Using AirPods? Wait for the timer before speaking. Give the mic a moment to get out of bed.</li>
+      <li>Tap Option while dictating to switch between Original and Refine wording. Use the numbered shortcuts to translate.</li>
+      <li>Cancelled and silent takes stay out of Recent dictations. Siloquy also remembers where you left its window.</li>
+      <li>Missed the Gemma download when you upgraded? Open <strong>Home → Manage writing tools</strong> to set up offline refinement and translation.</li>
+      <li>The Writing Tools help link works again, and update notes no longer double as a history lesson.</li>
+    </ul>
+    </section>
+    <section data-sparkle-version="1.0.0">
+    <h2>1.0.0 — 2026-12-27</h2>
+    <h3>A whole new Siloquy</h3>
+    <ul>
+      <li>I’ve completely redesigned Siloquy, from the first setup screen to the recorder tucked under the notch. The goal was to make dictation simpler, faster and more intuitive.</li>
+      <li>You choose a language and Siloquy picks the speech model. I’ve spent enough time comparing them for both of us.</li>
+    </ul>
+    <h3>What’s new?</h3>
+    <ul>
+      <li><strong>A fresh new look.</strong> Redesigned from top to bottom, with a new icon, interface and recording sounds.</li>
+      <li><strong>A better introduction.</strong> Guided setup walks you through permissions, downloads and your first dictation.</li>
+      <li><strong>See what Siloquy hears.</strong> Beautiful new notch and floating recorders display your words as you speak.</li>
+      <li><strong>Your words, your way.</strong> Keep your original wording, refine it or translate it. Set a preference for each language or tap <strong>Option ⌥</strong> while speaking to switch.</li>
+      <li><strong>Wrong window?</strong> Press <strong>⇧⌘R</strong> to paste your last result. No encore required.</li>
+      <li><strong>Smarter model updates.</strong> Review available updates and download sizes before committing. Your mobile data plan will appreciate it.</li>
+    </ul>
+    <h3>A little spring cleaning</h3>
+    <ul>
+      <li>I’ve retired Power Mode, Ask Assistant, custom prompts, spoken triggers and provider menus. Screen Recording permission has also left the building.</li>
+      <li>Everything now revolves around local, offline dictation and writing tools powered by Gemma 4 E4B. Your saved dictations remain in History.</li>
+      <li><strong>Less fiddling. More dictating.</strong></li>
+    </ul>
+    </section>
+    <footer><a href="https://github.com/vmlrodrigues/Siloquy/blob/main/CHANGES.md">View full Mac changelog</a></footer>
+            ]]></description>
+            <enclosure
+                url="https://github.com/vmlrodrigues/Siloquy/releases/download/v1.0.2/Siloquy.dmg"
+                sparkle:edSignature="BA+RTYsWRsKfZzJ0vgbovdKiREaDlhN5vQsGZEkEGsbaFV54YQrDpA1LON6TNswz2fGamtYYJ6a85NZ3fG0FCg=="
+                length="71182083"
+                type="application/octet-stream"/>
+        </item>
+        <item>
             <title>Siloquy 1.0.1</title>
             <pubDate>Fri, 01 Jan 2027 04:30:39 +0000</pubDate>
             <sparkle:version>1.0.1</sparkle:version>
