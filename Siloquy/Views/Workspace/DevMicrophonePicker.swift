@@ -93,7 +93,7 @@ struct DevMicrophoneMenu: View {
                 .labelsHidden()
                 .pickerStyle(.inline)
             Divider()
-            Button("Recording and microphone…") {
+            Button("\(ViewType.audioInput.workspaceTitle) settings…") {
                 menu.openMainWindowAndNavigate(to: ViewType.audioInput.rawValue)
             }
         }

@@ -7,6 +7,12 @@ Changes made to this fork relative to upstream [VoiceInk](https://github.com/Bei
 
 ---
 
+### 1.0.3 — 2027-01-02
+
+- **Launch at Login** is back in Settings. It was hiding in the menu bar, enjoying the peace and quiet.
+- Find it under **Settings → General → Appearance and startup**. The menu bar switch still works, and your existing choice stays put.
+- **Recording and microphone** is now called **General**. Your microphone, recording and paste settings are all there.
+
 ### 1.0.2 — 2027-01-01
 
 - If your AirPods are slow to wake up, Siloquy gives them one more nudge. Wait for the timer, then speak.

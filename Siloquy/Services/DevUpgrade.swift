@@ -236,9 +236,9 @@ enum DevUpgrade {
             }
             let input = defaults.string(forKey: savedInputMode).flatMap(AudioInputMode.init(rawValue:))
             if input == .custom {
-                changes.append("Dictation waits for your chosen microphone if it disconnects. To switch automatically, choose Follow macOS in Settings → Recording and microphone.")
+                changes.append("Dictation waits for your chosen microphone if it disconnects. To switch automatically, choose Follow macOS in Settings → General → Recording.")
             } else if input == .prioritized {
-                changes.append("Your microphone priority list keeps its saved order. If none are connected, dictation waits. To use another input, choose Follow macOS in Settings → Recording and microphone.")
+                changes.append("Your microphone priority list keeps its saved order. If none are connected, dictation waits. To use another input, choose Follow macOS in Settings → General → Recording.")
             } else if defaults.bool(forKey: "DevUpgrade.v1.hadMicrophoneList") {
                 changes.append("You can still use your saved microphone priority list, but you can’t edit its order here.")
             }

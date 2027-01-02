@@ -234,6 +234,63 @@ struct DevWorkspaceTests {
         }
     }
 
+    @MainActor @Test func settingsAndMicrophoneMenuOpenGeneralWithoutChangingTheSettingsTab() {
+        var navigation = WorkspaceNavigation()
+        navigation.open("Settings")
+        #expect(navigation.page == .settings && navigation.detail == nil)
+        navigation.show(.settings)
+        #expect(navigation.detail?.workspaceTitle == "General")
+
+        navigation.navigate(to: .home)
+        navigation.open("Audio Input")
+        #expect(navigation.page == .settings && navigation.detail?.workspaceTitle == "General")
+        navigation.back()
+        #expect(navigation.page == .settings && navigation.detail == nil)
+    }
+
+    private struct ReadOnlyToggle: ToggleStyle {
+        @Environment(\.isEnabled) private var enabled
+        let report: (Bool, Bool) -> Void
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.onAppear { report(configuration.isOn, enabled) }
+        }
+    }
+
+    @MainActor @Test(arguments: [false, true], [false, true])
+    func appearanceAndStartupShowsTheLoginItemIndependentlyOfTheDock(recorderBusy: Bool, login: Bool) async throws {
+        // Give the Dock the opposite value so a second binding to it cannot pass.
+        // Inspect the real controls without changing this Mac’s login items.
+        let item = LoginItemSettings(read: { login ? .enabled : .notRegistered },
+                                     write: { _ in Issue.record("Unexpected login change") },
+                                     openSettings: { Issue.record("Unexpected settings request") },
+                                     center: NotificationCenter())
+        var values: [Bool] = []
+        let view = Form {
+            AppearanceAndStartupSettings(recorderType: .constant("notch"), hideDockIcon: .constant(!login),
+                                         recorderBusy: recorderBusy, login: item)
+                .toggleStyle(ReadOnlyToggle { isOn, enabled in
+                    #expect(enabled)
+                    values.append(isOn)
+                })
+        }.formStyle(.grouped)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 300),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: view)
+        window.contentView = host
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        repeat {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(25))
+        } while values.count < 2 && ContinuousClock.now < deadline
+        #expect(values.count == 2)
+        #expect(values.contains(login))
+        #expect(values.contains(!login))
+        #expect(item.enabled == login)
+    }
+
     @MainActor @Test func settingsFitTheDefaultAndEarlierWindowSizes() {
         let host = NSHostingController(rootView: DevSettings { _ in }.content)
         for (width, height) in [(1000, 850), (950, 730), (900, 640)] {

@@ -107,6 +107,21 @@ struct SiloquyGuideTests {
         #expect(SetupProgress.allCases.map(\.guide) == [.install, .permissions, .languages, .practice])
     }
 
+    @Test func guideCoversGeneralSettingsAndBothLoginControls() throws {
+        let page = try #require(pages.url(forResource: "guide", withExtension: "html"))
+        let html = try String(contentsOf: page, encoding: .utf8)
+        let login = try #require(html.components(separatedBy: "<details>").dropFirst()
+            .compactMap { $0.components(separatedBy: "</details>").first }
+            .first { $0.contains("Launch at Login") })
+        #expect(login.contains("Settings → General → Appearance and startup"))
+        #expect(login.contains("menu bar"))
+        #expect(login.contains("Approval required"))
+        #expect(login.contains("Open Login Items"))
+        #expect(html.contains("Settings → General → Pasting"))
+        #expect(html.contains("Settings → General → Recording"))
+        #expect(!html.contains("Settings → Recording and microphone"))
+    }
+
     @Test @MainActor func websiteCoversEveryHelpTopic() throws {
         let page = try #require(pages.url(forResource: "guide", withExtension: "html"))
         let html = try String(contentsOf: page, encoding: .utf8)

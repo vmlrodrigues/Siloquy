@@ -47,19 +47,33 @@ struct DevRecordingSettings: View {
                 }
             }
 
-            Section("Appearance") {
-                Picker("Recorder", selection: $recorder.recorderType) {
-                    Text("Notch").tag("notch")
-                    Text("Floating").tag("mini")
-                }
-                .pickerStyle(.segmented)
-                .fixedSize()
-                .disabled(engine.recordingState != .idle)
-                Toggle("Hide the Dock icon when the window closes", isOn: $menu.isMenuBarOnly)
-            }
+            AppearanceAndStartupSettings(recorderType: $recorder.recorderType,
+                                         hideDockIcon: $menu.isMenuBarOnly,
+                                         recorderBusy: engine.recordingState != .idle)
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+    }
+}
+
+struct AppearanceAndStartupSettings: View {
+    @Binding var recorderType: String
+    @Binding var hideDockIcon: Bool
+    let recorderBusy: Bool
+    var login: LoginItemSettings = .shared
+
+    var body: some View {
+        Section("Appearance and startup") {
+            Picker("Recorder", selection: $recorderType) {
+                Text("Notch").tag("notch")
+                Text("Floating").tag("mini")
+            }
+            .pickerStyle(.segmented)
+            .fixedSize()
+            .disabled(recorderBusy)
+            Toggle("Hide the Dock icon when the window closes", isOn: $hideDockIcon)
+            LaunchAtLoginSetting(login: login)
+        }
     }
 }
 

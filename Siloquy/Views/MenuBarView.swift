@@ -1,5 +1,7 @@
 import SwiftUI
+#if !SILOQUY_REDESIGN
 import LaunchAtLogin
+#endif
 
 struct MenuBarView: View {
     @EnvironmentObject var engine: VoiceInkEngine
@@ -18,9 +20,6 @@ struct MenuBarView: View {
     @ObservedObject private var shortcuts = DevShortcutHints.shared
     @ObservedObject private var languages = DictationLanguageManager.shared
     @ObservedObject private var files = AudioTranscriptionManager.shared
-    #endif
-    #if !LOCAL_BUILD
-    @State private var launchAtLoginEnabled = LaunchAtLogin.isEnabled
     #endif
     
     #if SILOQUY_REDESIGN
@@ -295,12 +294,15 @@ struct MenuBarView: View {
                 menuBarManager.toggleMenuBarOnly()
             }
             .keyboardShortcut("d", modifiers: [.command, .shift])
-            
-            Toggle("Launch at Login", isOn: $launchAtLoginEnabled)
-                .onChange(of: launchAtLoginEnabled) { oldValue, newValue in
-                    LaunchAtLogin.isEnabled = newValue
-                }
-            
+            #endif
+
+            #if SILOQUY_REDESIGN
+            LaunchAtLoginMenuItem()
+            #else
+            LaunchAtLogin.Toggle("Launch at Login")
+            #endif
+
+            #if !LOCAL_BUILD
             Divider()
             
             Button("Check for Updates") {

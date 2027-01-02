@@ -16,6 +16,20 @@ enum WorkspaceTab: String, CaseIterable {
     }
 }
 
+extension ViewType {
+    // Keep existing menu and deep-link destinations independent of display names.
+    var workspaceTitle: String {
+        switch self {
+        case .models: "Transcript formatting"
+        case .enhancement: "Writing tools"
+        case .settings, .audioInput: "General"
+        case .transcribeAudio: "Transcribe a file"
+        case .license: "About \(AppContainer.displayName)"
+        default: rawValue
+        }
+    }
+}
+
 /// An in-app link returns to its actual origin. A menu or file-open event
 /// has no origin in the workspace, so it opens under the relevant tab.
 struct WorkspaceNavigation: Equatable {
@@ -99,17 +113,6 @@ struct DevWorkspace<Detail: View>: View {
     @EnvironmentObject private var updater: UpdaterViewModel
     #endif
 
-    private func detailTitle(_ detail: ViewType) -> String {
-        switch detail {
-        case .models: "Transcript formatting"
-        case .enhancement: "Writing tools"
-        case .settings, .audioInput: "Recording and microphone"
-        case .transcribeAudio: "Transcribe a file"
-        case .license: "About \(AppContainer.displayName)"
-        default: detail.rawValue
-        }
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -119,14 +122,14 @@ struct DevWorkspace<Detail: View>: View {
                     Button {
                         navigation.back()
                     } label: {
-                        Label(navigation.previousDetail.map(detailTitle) ?? navigation.page.rawValue, systemImage: "chevron.left")
+                        Label(navigation.previousDetail?.workspaceTitle ?? navigation.page.rawValue, systemImage: "chevron.left")
                     }
                     .buttonStyle(.plain)
                     .focusEffectDisabled()
                     .keyboardShortcut("[", modifiers: .command)
                     .foregroundStyle(Color.siloquySecondaryInk)
                     Text("/").foregroundStyle(.tertiary)
-                    Text(detailTitle(detail)).fontWeight(.semibold)
+                    Text(detail.workspaceTitle).fontWeight(.semibold)
                     Spacer()
                 }
                 .padding(.horizontal, 36)
@@ -407,11 +410,9 @@ struct WorkspaceLink: View {
 
 struct DevSettings: View {
     var show: (ViewType) -> Void
-    @ObservedObject private var microphone = AudioDeviceManager.shared
 
     var body: some View {
-        // Let the rows share the available height. Keep a scrollable fallback
-        // when larger text or a long input name needs more room.
+        // Let the rows share the available height, with a scrollable fallback for larger text.
         ViewThatFits(in: .vertical) {
             content
             ScrollView { content }
@@ -432,8 +433,8 @@ struct DevSettings: View {
 
     private var links: some View {
         VStack(spacing: 0) {
-            WorkspaceLink(title: "Recording and microphone", icon: "mic",
-                          subtitle: "\(microphone.microphoneSummary) · Sound and clipboard") { show(.settings) }
+            WorkspaceLink(title: ViewType.settings.workspaceTitle, icon: "gearshape",
+                          subtitle: "Microphone, recording, pasting and startup") { show(.settings) }
             Divider()
             WorkspaceLink(title: "Keyboard shortcuts", icon: "keyboard",
                           subtitle: "Dictation, writing tools, languages and history") { show(.shortcuts) }

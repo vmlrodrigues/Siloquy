@@ -191,7 +191,7 @@ struct DevUpgradeTests {
             defaults.prioritizedDevicesData = try JSONEncoder().encode([device])
             DevUpgrade.begin(in: defaults, domain: suite)
             let notices = DevUpgrade.Summary(defaults).personalNotes.joined()
-            #expect(notices.contains("Follow macOS") == (mode != .systemDefault))
+            #expect(notices.contains("Follow macOS in Settings → General → Recording") == (mode != .systemDefault))
             #expect(!notices.contains(device.id))
             #expect(!notices.contains(device.name))
             let snapshot = try #require(defaults.dictionary(forKey: DevUpgrade.snapshotKey))

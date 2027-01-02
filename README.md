@@ -67,6 +67,8 @@ First launch walks through **Welcome → Permissions → Language → Try it**. 
 
 Fresh installs use the Notch recorder, hide the Dock icon when the window closes and leave extra text formatting off. Replaying setup and upgrading preserve your preferences.
 
+In **Settings → General**, choose your microphone under **Recording** and adjust clipboard restoration under **Pasting**. Under **Appearance and startup**, choose the recorder style, set Dock visibility and turn **Launch at Login** on or off. The same switch is available in the menu bar. In Siloquy Dev it controls only the Dev app.
+
 Choosing **Finish later** leaves file transcription available. When the microphone or speech model still needs setup, choose **Continue setup** on Home. To dictate without granting control of other apps, choose **Continue with manual copy**, start and stop dictation from the menu bar, then choose **Copy**.
 
 Allow the microphone first. On macOS 27.3 and later, choose **Review the steps…** under **Automatic paste** to preview the macOS prompts. Press Return to open System Settings or Escape to go back. The preview closes when Settings opens. Once Siloquy detects the new permission, setup continues to Language. If access is still pending, **Check again** stays the default. Choose **Continue setup while checking** to wait for a grant while choosing a language, or **Continue with manual copy** to skip automatic paste. You can revisit the guide in **Settings → Permissions**.
